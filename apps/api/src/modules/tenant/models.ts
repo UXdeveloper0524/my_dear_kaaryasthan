@@ -94,6 +94,12 @@ const invitationSchema = new Schema(
     lastSentAt: { type: Date, default: null },
     resendDay: { type: String, default: null },
     resendCount: { type: Number, default: 0 },
+    deliveryStatus: {
+      type: String,
+      enum: ['pending', 'sent', 'failed'],
+      default: 'pending',
+    },
+    lastDeliveryAttemptAt: { type: Date, default: null },
   },
   base,
 );

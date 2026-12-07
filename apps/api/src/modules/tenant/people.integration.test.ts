@@ -275,6 +275,14 @@ describe('Phase 4b-1 people', () => {
     const wrong = await account('wrong@example.com');
     const invitation = await invite(owner, member.email);
     const route = '/api/v1/invitations/accept';
+    for (const token of ['', 'not-a-token', 'x'.repeat(128)]) {
+      const invalid = await member.agent
+        .post(route)
+        .set('X-CSRF-Token', member.csrf)
+        .send({ token });
+      expect(invalid.status, token).toBe(202);
+      expect(invalid.body.data).toEqual({ accepted: true });
+    }
     expect(
       (
         await wrong.agent
@@ -508,6 +516,15 @@ describe('Phase 4b-1 people', () => {
         },
       }))!.isOwner,
     ).toBe(false);
+    const formerOwner = await Membership.findOne({
+      organizationId,
+      userId: (await User.findOne({ displayName: 'owner' }))!._id,
+    });
+    const adminRole = await Role.findOne({
+      organizationId,
+      builtInKey: 'Admin',
+    });
+    expect(String(formerOwner!.roleId)).toBe(String(adminRole!._id));
     expect(
       await AuthNotification.countDocuments({ template: 'ownership-transfer' }),
     ).toBe(2);
@@ -563,6 +580,29 @@ describe('Phase 4b-1 people', () => {
     expect(String((await Organization.findById(organizationId))!.ownerId)).toBe(
       String(finalOwner!.userId),
     );
+  });
+  it('allows only one of two concurrent valid ownership transfer initiations', async () => {
+    const owner = await account('owner@example.com');
+    const organizationId = await organization(owner, 'alpha');
+    const first = await account('first@example.com');
+    const second = await account('second@example.com');
+    const firstMember = await join(owner, first);
+    const secondMember = await join(owner, second);
+    const results = await Promise.all(
+      [firstMember, secondMember].map((member) =>
+        owner.agent
+          .post('/api/v1/ownership-transfers')
+          .set('X-CSRF-Token', owner.csrf)
+          .send({ memberId: String(member.membership._id), password }),
+      ),
+    );
+    expect(results.map((result) => result.status).sort()).toEqual([201, 409]);
+    expect(
+      await OwnershipTransfer.countDocuments({
+        organizationId,
+        state: 'pending',
+      }),
+    ).toBe(1);
   });
   it('requires recent MFA step-up from both transfer parties when enabled', async () => {
     const owner = await account('owner@example.com');
@@ -972,6 +1012,36 @@ describe('Phase 4b-1 people', () => {
       expect(response.status).toBe(403);
     }
   });
+  it('shows pending then sent delivery status to the inviter', async () => {
+    const owner = await account('owner@example.com');
+    await organization(owner, 'alpha');
+    const roles = await owner.agent.get('/api/v1/roles');
+    const roleId = roles.body.data.items.find(
+      (row: { name: string }) => row.name === 'Member',
+    ).id as string;
+    let release: (() => void) | undefined;
+    setTestMailer({
+      async send() {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    const created = await owner.agent
+      .post('/api/v1/invitations')
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ email: 'pending@example.com', roleId });
+    expect(created.status).toBe(202);
+    const pending = await owner.agent.get('/api/v1/invitations');
+    expect(pending.body.data.items[0].deliveryStatus).toBe('pending');
+    expect(pending.body.data.items[0].lastDeliveryAttemptAt).toBeNull();
+    release!();
+    await vi.waitFor(async () => {
+      const sent = await owner.agent.get('/api/v1/invitations');
+      expect(sent.body.data.items[0].deliveryStatus).toBe('sent');
+      expect(sent.body.data.items[0].lastDeliveryAttemptAt).toBeTruthy();
+    });
+  });
   it('keeps the invitation response generic when background email delivery fails', async () => {
     const owner = await account('owner@example.com');
     await organization(owner, 'alpha');
@@ -998,6 +1068,28 @@ describe('Phase 4b-1 people', () => {
         }),
       ).toBe(1),
     );
+    const listing = await owner.agent.get('/api/v1/invitations');
+    expect(listing.body.data.items[0].deliveryStatus).toBe('failed');
+    expect(listing.body.data.items[0].lastDeliveryAttemptAt).toBeTruthy();
+    const invitationId = listing.body.data.items[0].id as string;
+    await Invitation.updateOne(
+      { _id: invitationId },
+      { $set: { lastSentAt: new Date(Date.now() - 61000) } },
+    );
+    setTestMailer({
+      async send(message) {
+        messages.push(message);
+      },
+    });
+    const retry = await owner.agent
+      .post(`/api/v1/invitations/${invitationId}/resend`)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({});
+    expect(retry.status).toBe(202);
+    await vi.waitFor(async () => {
+      const retried = await owner.agent.get('/api/v1/invitations');
+      expect(retried.body.data.items[0].deliveryStatus).toBe('sent');
+    });
   });
   it('keeps invitation tokens and recipient email out of audits, outbox and non-invitation email', async () => {
     const log = vi.spyOn(logger, 'info');

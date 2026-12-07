@@ -67,9 +67,20 @@ export async function invitationDeliveryFailure(
   organizationId: Id,
   actorId: Id,
   invitationId: Id,
+  tokenHmac: string,
   requestId: string,
 ) {
   await connectToDatabase();
+  const changed = await guardedDb(Invitation).updateOne(
+    tenantQuery(
+      organizationId,
+      { _id: invitationId, tokenHmac, state: 'pending' },
+      {},
+      false,
+    ),
+    { $set: { deliveryStatus: 'failed', lastDeliveryAttemptAt: new Date() } },
+  );
+  if (changed.modifiedCount !== 1) return;
   await TenantAudit.create({
     organizationId,
     actorId,
@@ -79,6 +90,22 @@ export async function invitationDeliveryFailure(
     requestId,
     occurredAt: new Date(),
   });
+}
+export async function invitationDeliverySuccess(
+  organizationId: Id,
+  invitationId: Id,
+  tokenHmac: string,
+) {
+  await connectToDatabase();
+  await guardedDb(Invitation).updateOne(
+    tenantQuery(
+      organizationId,
+      { _id: invitationId, tokenHmac, state: 'pending' },
+      {},
+      false,
+    ),
+    { $set: { deliveryStatus: 'sent', lastDeliveryAttemptAt: new Date() } },
+  );
 }
 export async function listMembers(organizationId: Id, cursor?: Id, limit = 50) {
   await connectToDatabase();
@@ -354,6 +381,7 @@ export async function resendInvitation(
     row.tokenPrefix = tokenPrefix;
     row.tokenHmac = tokenHmac;
     row.keyVersion = keyVersion;
+    row.deliveryStatus = 'pending';
     row.lastSentAt = now;
     row.resendCount = row.resendDay === day ? row.resendCount + 1 : 1;
     row.resendDay = day;

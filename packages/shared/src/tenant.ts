@@ -162,7 +162,7 @@ export const createInvitationSchema = z
   })
   .refine((value) => !(value.departmentId && value.teamId));
 export const acceptInvitationSchema = z.strictObject({
-  token: z.string().min(40).max(128),
+  token: z.string().max(128),
 });
 export const changeMemberRoleSchema = z.strictObject({
   roleId: objectIdSchema,
@@ -204,6 +204,8 @@ export const invitationSchema = z.object({
   id: objectIdSchema,
   roleId: objectIdSchema,
   state: z.enum(['pending', 'accepted', 'revoked', 'expired']),
+  deliveryStatus: z.enum(['pending', 'sent', 'failed']),
+  lastDeliveryAttemptAt: z.iso.datetime().nullable(),
   expiresAt: z.iso.datetime(),
 });
 export const invitationListResponseSchema = peopleEnvelope(

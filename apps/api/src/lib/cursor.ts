@@ -4,13 +4,14 @@ import { constantEqual, hmac } from './auth-crypto.js';
 
 type CursorList = 'organizations' | 'roles' | 'memberships' | 'invitations';
 const pattern = /^([a-f\d]{24})\.([A-Za-z\d_-]{43})$/i;
+const sortId = '_id:asc';
 
 function signature(
   list: CursorList,
   subjectId: mongoose.Types.ObjectId,
   rowId: string,
 ) {
-  return hmac('pagination-cursor', `${list}:${subjectId}:${rowId}`);
+  return hmac('pagination-cursor', `${list}:${sortId}:${subjectId}:${rowId}`);
 }
 
 export function encodeCursor(

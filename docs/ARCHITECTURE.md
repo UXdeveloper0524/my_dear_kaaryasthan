@@ -53,6 +53,8 @@ One staff phone may link to several organizations. A dedicated WhatsApp business
 
 ## System work and reliability
 
+Phase 4b-1 invitation sending uses `waitUntil` after the invitation transaction commits. Each invitation records `deliveryStatus` (`pending`, `sent`, or `failed`) and `lastDeliveryAttemptAt`; inviters can inspect failure and explicitly resend. Automatic durable retry requires the Phase 7 queue and is not available yet.
+
 - Business writes and outbox event insertion share a transaction where possible. An immediate publisher runs **after commit** and enqueues delivery; an authenticated bounded cron scan recovers unpublished outbox rows. Idempotency receipts and event IDs protect retries and replays.
 - Only verified scheduler or signed job infrastructure creates SystemContext. Phase 4a has constant-time credential checks, a five-minute signed-job timestamp window, nonce replay receipts, purpose and collection allowlists, and throttled denial audit writes. Only the `/internal` module may import the factory. Cross-tenant scans and their batch caps are reserved for later phases; user routes, API keys, and custom roles cannot create this context.
 

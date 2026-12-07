@@ -81,8 +81,16 @@ function sendLater(work: Promise<void>, onFailure?: () => Promise<void>) {
     }),
   );
 }
-async function inviteEmail(to: string, organizationName: string, raw: string) {
+async function inviteEmail(
+  to: string,
+  organizationName: string,
+  raw: string,
+  organizationId: Id,
+  invitationId: Id,
+  tokenHmac: string,
+) {
   await getMailer().send(invitationMessage(to, organizationName, raw));
+  await repo.invitationDeliverySuccess(organizationId, invitationId, tokenHmac);
 }
 function viewMember(
   record: Awaited<ReturnType<typeof repo.memberById>>,
@@ -190,13 +198,23 @@ export async function invite(
     keyVersion: activeKeyVersion(),
     requestId,
   });
-  sendLater(inviteEmail(normalized, organization.name, raw), () =>
-    repo.invitationDeliveryFailure(
+  sendLater(
+    inviteEmail(
+      normalized,
+      organization.name,
+      raw,
       ctx.organizationId,
-      ctx.userId,
       invitation._id,
-      requestId,
+      invitation.tokenHmac,
     ),
+    () =>
+      repo.invitationDeliveryFailure(
+        ctx.organizationId,
+        ctx.userId,
+        invitation._id,
+        invitation.tokenHmac,
+        requestId,
+      ),
   );
   return { ...generic(), invitationId: String(invitation._id) };
 }
@@ -217,6 +235,8 @@ export async function invitations(
       id: String(row._id),
       roleId: String(row.roleId),
       state: row.state,
+      deliveryStatus: row.deliveryStatus,
+      lastDeliveryAttemptAt: row.lastDeliveryAttemptAt?.toISOString() ?? null,
       expiresAt: row.expiresAt.toISOString(),
     })),
     nextCursor: result.nextCursor,
@@ -261,12 +281,16 @@ export async function resend(
         decrypt('invitation-email', updated.emailEncrypted!),
         organization.name,
         raw,
+        ctx.organizationId,
+        updated._id,
+        updated.tokenHmac,
       ),
       () =>
         repo.invitationDeliveryFailure(
           ctx.organizationId,
           ctx.userId,
           updated._id,
+          updated.tokenHmac,
           requestId,
         ),
     );

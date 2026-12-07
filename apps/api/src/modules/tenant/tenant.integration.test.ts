@@ -396,6 +396,65 @@ describe('Phase 4a tenancy', () => {
       .query({ cursor });
     expect(validPage.status, JSON.stringify(validPage.body)).toBe(200);
   });
+  it('rejects every tenant-list cursor after the same user switches organizations', async () => {
+    const owner = await loggedIn('cursor-multi-org@example.com');
+    const firstId = await createOrganization(owner, 'Alpha');
+    const secondId = await createOrganization(owner, 'Beta');
+    expect(
+      (
+        await owner.agent
+          .post('/api/v1/organizations/switch')
+          .set('X-CSRF-Token', owner.csrf)
+          .send({ organizationId: firstId })
+      ).status,
+    ).toBe(200);
+    const memberRole = await Role.findOne({
+      organizationId: firstId,
+      builtInKey: 'Member',
+    });
+    for (let index = 0; index < 2; index++) {
+      await Membership.create({
+        organizationId: firstId,
+        userId: new mongoose.Types.ObjectId(),
+        roleId: memberRole!._id,
+        status: 'active',
+        joinedAt: new Date(),
+      });
+      await owner.agent
+        .post('/api/v1/invitations')
+        .set('X-CSRF-Token', owner.csrf)
+        .send({
+          email: `cursor${index}@example.com`,
+          roleId: String(memberRole!._id),
+        });
+    }
+    const cursors: Record<string, string> = {};
+    for (const route of ['roles', 'memberships', 'invitations']) {
+      const page = await owner.agent
+        .get(`/api/v1/${route}`)
+        .query({ limit: 1 });
+      expect(page.status, route).toBe(200);
+      expect(page.body.data.nextCursor, route).toBeTruthy();
+      cursors[route] = page.body.data.nextCursor as string;
+    }
+    expect(
+      (
+        await owner.agent
+          .post('/api/v1/organizations/switch')
+          .set('X-CSRF-Token', owner.csrf)
+          .send({ organizationId: secondId })
+      ).status,
+    ).toBe(200);
+    for (const route of ['roles', 'memberships', 'invitations'])
+      expect(
+        (
+          await owner.agent
+            .get(`/api/v1/${route}`)
+            .query({ cursor: cursors[route] })
+        ).status,
+        route,
+      ).toBe(400);
+  });
   it('rejects unsafe aggregation and cross-tenant lookup collections', async () => {
     const id = new mongoose.Types.ObjectId();
     await expect(
