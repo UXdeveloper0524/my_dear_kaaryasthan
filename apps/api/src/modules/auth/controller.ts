@@ -1,5 +1,5 @@
+import { authOperations } from './auth-operations-repository.js';
 import type { Request, Response } from 'express';
-import mongoose from 'mongoose';
 import {
   accessName,
   clearAuthCookies,
@@ -110,13 +110,13 @@ export function me(_request: Request, response: Response) {
   });
 }
 export async function sessions(_request: Request, response: Response) {
-  const { Session } = await db();
+  await db();
   const active = response.locals.auth.session;
-  const entries = await Session.find({
+  const entries = await authOperations.Session.find({
     userId: active.userId,
     revokedAt: null,
-    expiresAt: mongoose.trusted({ $gt: new Date() }),
-    idleExpiresAt: mongoose.trusted({ $gt: new Date() }),
+    expiresAt: { $gt: new Date() },
+    idleExpiresAt: { $gt: new Date() },
   })
     .sort({ lastSeenAt: -1 })
     .limit(100);

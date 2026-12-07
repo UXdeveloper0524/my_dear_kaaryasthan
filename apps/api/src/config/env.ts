@@ -97,6 +97,15 @@ export const envSchema = z
       }
     }
     if (env.NODE_ENV === 'production') {
+      if (
+        env.WEB_PUBLIC_URL &&
+        new URL(env.WEB_PUBLIC_URL).protocol !== 'https:'
+      )
+        context.addIssue({
+          code: 'custom',
+          path: ['WEB_PUBLIC_URL'],
+          message: 'HTTPS required',
+        });
       for (const name of [
         'MONGODB_URI',
         'MONGODB_DB_NAME',

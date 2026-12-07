@@ -1,3 +1,4 @@
+import { authOperations } from './auth-operations-repository.js';
 import mongoose from 'mongoose';
 import { AppError, UnauthorizedError } from '../../errors/app-error.js';
 import {
@@ -76,7 +77,7 @@ async function notify(
       subject: `Kaaryasthan security: ${template}`,
       text,
     });
-    await AuthNotification.updateOne(
+    await authOperations.AuthNotification.updateOne(
       { _id: notice._id },
       {
         $set: {
@@ -94,25 +95,25 @@ async function revokeSessions(
   except?: mongoose.Types.ObjectId,
   mongoSession?: mongoose.ClientSession,
 ) {
-  const { Session, RefreshToken } = await db();
+  await db();
   const now = new Date();
   const filter = {
     userId,
     revokedAt: null,
-    ...(except ? { _id: mongoose.trusted({ $ne: except }) } : {}),
+    ...(except ? { _id: { $ne: except } } : {}),
   };
-  const sessions = await Session.find(filter)
+  const sessions = await authOperations.Session.find(filter)
     .select('familyId')
     .session(mongoSession ?? null);
-  await Session.updateMany(
+  await authOperations.Session.updateMany(
     filter,
     { $set: { revokedAt: now } },
     { session: mongoSession },
   );
   const families = sessions.map((s) => s.familyId);
   if (families.length)
-    await RefreshToken.updateMany(
-      { familyId: mongoose.trusted({ $in: families }) },
+    await authOperations.RefreshToken.updateMany(
+      { familyId: { $in: families } },
       { $set: { revokedAt: now } },
       { session: mongoSession },
     );
@@ -124,7 +125,7 @@ export async function forgotPassword(email: string, context: Context) {
     const now = new Date();
     const raw = newToken();
     await transaction(async (session) => {
-      await AuthToken.updateMany(
+      await authOperations.AuthToken.updateMany(
         { userId: user._id, purpose: 'password_reset', consumedAt: null },
         { $set: { consumedAt: now } },
         { session },
@@ -171,7 +172,7 @@ export async function resetPassword(
   const token = await findToken(raw, 'password_reset');
   const now = new Date();
   if (!token || token.consumedAt || token.expiresAt <= now) invalidToken();
-  const { User, AuthToken, Session, RefreshToken } = await db();
+  const { User } = await db();
   const user = await User.findById(token.userId);
   if (!user || user.status === 'disabled' || user.deletedAt !== null)
     invalidToken();
@@ -179,26 +180,26 @@ export async function resetPassword(
     throw new AppError(400, 'PASSWORD_REUSED', 'Choose a different password');
   const hash = await hashPassword(password);
   await transaction(async (session) => {
-    const used = await AuthToken.updateOne(
+    const used = await authOperations.AuthToken.updateOne(
       {
         _id: token._id,
         consumedAt: null,
-        expiresAt: mongoose.trusted({ $gt: now }),
+        expiresAt: { $gt: now },
       },
       { $set: { consumedAt: now } },
       { session },
     );
     if (used.modifiedCount !== 1) invalidToken();
-    await AuthToken.updateMany(
+    await authOperations.AuthToken.updateMany(
       {
         userId: user._id,
-        purpose: mongoose.trusted({ $in: ['password_reset', 'mfa_login'] }),
+        purpose: { $in: ['password_reset', 'mfa_login'] },
         consumedAt: null,
       },
       { $set: { consumedAt: now } },
       { session },
     );
-    await User.updateOne(
+    await authOperations.User.updateOne(
       { _id: user._id },
       {
         $set: { passwordHash: hash, status: 'active', verifiedAt: now },
@@ -206,12 +207,12 @@ export async function resetPassword(
       },
       { session },
     );
-    await Session.updateMany(
+    await authOperations.Session.updateMany(
       { userId: user._id, revokedAt: null },
       { $set: { revokedAt: now } },
       { session },
     );
-    await RefreshToken.updateMany(
+    await authOperations.RefreshToken.updateMany(
       { userId: user._id, revokedAt: null },
       { $set: { revokedAt: now } },
       { session },
@@ -252,46 +253,46 @@ export async function changePassword(
   if (!validatePassword(newPassword)) weak();
   if (await verifyPassword(user.passwordHash, newPassword))
     throw new AppError(400, 'PASSWORD_REUSED', 'Choose a different password');
-  const { User, Session, RefreshToken, AuthToken } = await db();
+  await db();
   const now = new Date();
   const hash = await hashPassword(newPassword);
   await transaction(async (session) => {
-    const others = await Session.find({
+    const others = await authOperations.Session.find({
       userId: user._id,
-      _id: mongoose.trusted({ $ne: sessionId }),
+      _id: { $ne: sessionId },
       revokedAt: null,
     })
       .select('familyId')
       .session(session);
-    const changed = await User.updateOne(
+    const changed = await authOperations.User.updateOne(
       { _id: user._id, passwordHash: user.passwordHash },
       { $set: { passwordHash: hash }, $inc: { credentialVersion: 1 } },
       { session },
     );
     if (changed.modifiedCount !== 1)
       throw new AppError(409, 'PASSWORD_CONFLICT', 'Retry password change');
-    await Session.updateMany(
+    await authOperations.Session.updateMany(
       {
         userId: user._id,
-        _id: mongoose.trusted({ $ne: sessionId }),
+        _id: { $ne: sessionId },
         revokedAt: null,
       },
       { $set: { revokedAt: now } },
       { session },
     );
-    await RefreshToken.updateMany(
+    await authOperations.RefreshToken.updateMany(
       {
-        familyId: mongoose.trusted({
+        familyId: {
           $in: others.map((item) => item.familyId),
-        }),
+        },
       },
       { $set: { revokedAt: now } },
       { session },
     );
-    await AuthToken.updateMany(
+    await authOperations.AuthToken.updateMany(
       {
         userId: user._id,
-        purpose: mongoose.trusted({ $in: ['mfa_login', 'password_reset'] }),
+        purpose: { $in: ['mfa_login', 'password_reset'] },
         consumedAt: null,
       },
       { $set: { consumedAt: now } },
@@ -336,8 +337,8 @@ export async function setup(
       'Two-factor authentication is already enabled',
     );
   const secret = newTotpSecret();
-  const { User } = await db();
-  const started = await User.updateOne(
+  await db();
+  const started = await authOperations.User.updateOne(
     { _id: user._id, mfaEnabledAt: null },
     {
       $set: {
@@ -370,15 +371,15 @@ export async function confirm(
   context: Context,
 ) {
   await guard(userId, 'mfa-confirm', context);
-  const { User } = await db();
+  await db();
   const now = new Date();
-  const user = await User.findOneAndUpdate(
+  const user = await authOperations.User.findOneAndUpdate(
     {
       _id: userId,
       mfaEnabledAt: null,
       mfaPendingSessionId: sessionId,
-      mfaPendingExpiresAt: mongoose.trusted({ $gt: now }),
-      mfaPendingAttempts: mongoose.trusted({ $lt: 5 }),
+      mfaPendingExpiresAt: { $gt: now },
+      mfaPendingAttempts: { $lt: 5 },
     },
     { $inc: { mfaPendingAttempts: 1 } },
     { returnDocument: 'after' },
@@ -404,12 +405,12 @@ export async function confirm(
   }
   const codes = newRecoveryCodes();
   await transaction(async (mongoSession) => {
-    const changed = await User.updateOne(
+    const changed = await authOperations.User.updateOne(
       {
         _id: user._id,
         mfaEnabledAt: null,
         mfaPendingSessionId: sessionId,
-        mfaPendingExpiresAt: mongoose.trusted({ $gt: now }),
+        mfaPendingExpiresAt: { $gt: now },
       },
       {
         $set: {
@@ -454,7 +455,7 @@ async function consumeFactor(
   factor: 'totp' | 'recovery',
   code: string,
 ): Promise<number | null> {
-  const { User } = await db();
+  await db();
   if (factor === 'totp') {
     if (!user.mfaSecretEncrypted) invalidFactor();
     const step = matchedStep(
@@ -462,11 +463,11 @@ async function consumeFactor(
       code,
     );
     if (step === null) invalidFactor();
-    const updated = await User.updateOne(
+    const updated = await authOperations.User.updateOne(
       {
         _id: user._id,
-        mfaLastUsedStep: mongoose.trusted({ $lt: step }),
-        mfaEnabledAt: mongoose.trusted({ $ne: null }),
+        mfaLastUsedStep: { $lt: step },
+        mfaEnabledAt: { $ne: null },
       },
       { $set: { mfaLastUsedStep: step } },
     );
@@ -475,7 +476,7 @@ async function consumeFactor(
   }
   const match = recoveryMatch(code, user.recoveryCodes);
   if (!match) invalidFactor();
-  const updated = await User.updateOne(
+  const updated = await authOperations.User.updateOne(
     { _id: user._id, 'recoveryCodes.hmac': match },
     { $pull: { recoveryCodes: { hmac: match } } },
   );
@@ -499,14 +500,14 @@ export async function challenge(
   )
     invalidToken();
   await guard(token.userId, 'mfa-challenge', context);
-  const { User, AuthToken } = await db();
-  const reserved = await AuthToken.findOneAndUpdate(
+  const { User } = await db();
+  const reserved = await authOperations.AuthToken.findOneAndUpdate(
     {
       _id: token._id,
-      attempts: mongoose.trusted({ $lt: 5 }),
+      attempts: { $lt: 5 },
       consumedAt: null,
       invalidatedAt: null,
-      expiresAt: mongoose.trusted({ $gt: now }),
+      expiresAt: { $gt: now },
     },
     { $inc: { attempts: 1 } },
     { returnDocument: 'after' },
@@ -535,7 +536,7 @@ export async function challenge(
   } catch (error) {
     await recordUserFailure(String(user.id), 'mfa-challenge');
     if (reserved.attempts >= 5) {
-      await AuthToken.updateOne(
+      await authOperations.AuthToken.updateOne(
         { _id: token._id },
         { $set: { invalidatedAt: now } },
       );
@@ -561,7 +562,7 @@ export async function challenge(
       );
     throw error;
   }
-  const consumed = await AuthToken.updateOne(
+  const consumed = await authOperations.AuthToken.updateOne(
     { _id: token._id, consumedAt: null, invalidatedAt: null },
     { $set: { consumedAt: now } },
   );
@@ -617,9 +618,9 @@ export async function disable(
       'Two-factor authentication is not enabled',
     );
   await consumeFactor(user, factor, code);
-  const { User } = await db();
+  await db();
   await transaction(async (mongoSession) => {
-    await User.updateOne(
+    await authOperations.User.updateOne(
       { _id: user._id },
       {
         $set: {
@@ -672,8 +673,8 @@ export async function regenerate(
     );
   await consumeFactor(user, 'totp', code);
   const codes = newRecoveryCodes();
-  const { User } = await db();
-  await User.updateOne(
+  await db();
+  await authOperations.User.updateOne(
     { _id: user._id },
     {
       $set: {

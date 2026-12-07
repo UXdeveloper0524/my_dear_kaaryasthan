@@ -33,12 +33,20 @@ const membershipSchema = new Schema(
     status: { type: String, enum: ['active', 'deactivated'], required: true },
     joinedAt: { type: Date, required: true },
     scopeGrants: { type: Schema.Types.Mixed, default: {} },
+    isOwner: { type: Boolean, default: false },
+    authorityVersion: { type: Number, default: 0 },
   },
   base,
 );
 membershipSchema.index({ organizationId: 1, userId: 1 }, { unique: true });
+membershipSchema.index(
+  { organizationId: 1 },
+  { unique: true, partialFilterExpression: { isOwner: true } },
+);
 membershipSchema.index({ organizationId: 1, roleId: 1, status: 1 });
+membershipSchema.index({ organizationId: 1, status: 1, _id: 1 });
 membershipSchema.index({ userId: 1, status: 1, organizationId: 1 });
+membershipSchema.index({ userId: 1, status: 1, _id: 1 });
 
 const roleSchema = new Schema(
   {
@@ -60,6 +68,79 @@ roleSchema.index(
   { unique: true, partialFilterExpression: { deletedAt: { $type: 'null' } } },
 );
 roleSchema.index({ organizationId: 1, rank: 1, deletedAt: 1 });
+
+const invitationSchema = new Schema(
+  {
+    organizationId: { type: Schema.Types.ObjectId, required: true },
+    inviterId: { type: Schema.Types.ObjectId, required: true },
+    emailLookupHmac: { type: String, required: true },
+    emailEncrypted: {
+      keyVersion: { type: Number, required: true },
+      value: { type: String, required: true },
+    },
+    roleId: { type: Schema.Types.ObjectId, required: true },
+    departmentId: { type: Schema.Types.ObjectId, default: null },
+    teamId: { type: Schema.Types.ObjectId, default: null },
+    tokenPrefix: { type: String, required: true },
+    tokenHmac: { type: String, required: true },
+    keyVersion: { type: Number, required: true },
+    state: {
+      type: String,
+      enum: ['pending', 'accepted', 'revoked', 'expired'],
+      required: true,
+    },
+    expiresAt: { type: Date, required: true },
+    acceptedAt: { type: Date, default: null },
+    lastSentAt: { type: Date, default: null },
+    resendDay: { type: String, default: null },
+    resendCount: { type: Number, default: 0 },
+  },
+  base,
+);
+invitationSchema.index({ organizationId: 1, tokenPrefix: 1 }, { unique: true });
+invitationSchema.index(
+  { organizationId: 1, emailLookupHmac: 1 },
+  { unique: true, partialFilterExpression: { state: 'pending' } },
+);
+invitationSchema.index({ organizationId: 1, _id: 1 });
+invitationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+const lookupRouteSchema = new Schema(
+  {
+    kind: { type: String, required: true },
+    tokenPrefix: { type: String, required: true },
+    organizationId: { type: Schema.Types.ObjectId, required: true },
+    targetId: { type: Schema.Types.ObjectId, required: true },
+    state: { type: String, enum: ['active', 'inactive'], required: true },
+    expiresAt: { type: Date, required: true },
+  },
+  base,
+);
+lookupRouteSchema.index(
+  { kind: 1, tokenPrefix: 1 },
+  { unique: true, partialFilterExpression: { state: 'active' } },
+);
+lookupRouteSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+const ownershipTransferSchema = new Schema(
+  {
+    organizationId: { type: Schema.Types.ObjectId, required: true },
+    initiatorId: { type: Schema.Types.ObjectId, required: true },
+    targetId: { type: Schema.Types.ObjectId, required: true },
+    state: {
+      type: String,
+      enum: ['pending', 'accepted', 'cancelled', 'declined', 'expired'],
+      required: true,
+    },
+    expiresAt: { type: Date, required: true },
+  },
+  base,
+);
+ownershipTransferSchema.index(
+  { organizationId: 1 },
+  { unique: true, partialFilterExpression: { state: 'pending' } },
+);
+ownershipTransferSchema.index({ organizationId: 1, _id: 1 });
 
 const auditSchema = new Schema(
   {
@@ -114,6 +195,11 @@ systemReceiptSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 type OrganizationDoc = mongoose.InferSchemaType<typeof organizationSchema>;
 type MembershipDoc = mongoose.InferSchemaType<typeof membershipSchema>;
 type RoleDoc = mongoose.InferSchemaType<typeof roleSchema>;
+type InvitationDoc = mongoose.InferSchemaType<typeof invitationSchema>;
+type LookupRouteDoc = mongoose.InferSchemaType<typeof lookupRouteSchema>;
+type OwnershipTransferDoc = mongoose.InferSchemaType<
+  typeof ownershipTransferSchema
+>;
 type TenantAuditDoc = mongoose.InferSchemaType<typeof auditSchema>;
 type SystemAuditDoc = mongoose.InferSchemaType<typeof systemAuditSchema>;
 type SystemReceiptDoc = mongoose.InferSchemaType<typeof systemReceiptSchema>;
@@ -131,6 +217,24 @@ export const Membership =
 export const Role =
   (mongoose.models.Role as mongoose.Model<RoleDoc> | undefined) ??
   mongoose.model<RoleDoc>('Role', roleSchema, 'roles');
+export const Invitation =
+  (mongoose.models.Invitation as mongoose.Model<InvitationDoc> | undefined) ??
+  mongoose.model<InvitationDoc>('Invitation', invitationSchema, 'invitations');
+export const LookupRoute =
+  (mongoose.models.LookupRoute as mongoose.Model<LookupRouteDoc> | undefined) ??
+  mongoose.model<LookupRouteDoc>(
+    'LookupRoute',
+    lookupRouteSchema,
+    'lookupRoutes',
+  );
+export const OwnershipTransfer =
+  (mongoose.models.OwnershipTransfer as
+    mongoose.Model<OwnershipTransferDoc> | undefined) ??
+  mongoose.model<OwnershipTransferDoc>(
+    'OwnershipTransfer',
+    ownershipTransferSchema,
+    'ownershipTransfers',
+  );
 export const TenantAudit =
   (mongoose.models.TenantAudit as mongoose.Model<TenantAuditDoc> | undefined) ??
   mongoose.model<TenantAuditDoc>('TenantAudit', auditSchema, 'auditLogs');

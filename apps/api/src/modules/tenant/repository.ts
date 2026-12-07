@@ -1,3 +1,4 @@
+import { guardedDb } from '../../lib/guarded-db.js';
 import mongoose from 'mongoose';
 import type { Model, PipelineStage } from 'mongoose';
 import { connectToDatabase } from '../../lib/db.js';
@@ -16,7 +17,8 @@ export async function activeMembershipsForUser(
   limit = 100,
 ) {
   await connectToDatabase();
-  return Membership.find({ userId, status: 'active' })
+  return guardedDb(Membership)
+    .find({ userId, status: 'active' })
     .sort({ _id: 1 })
     .limit(limit);
 }
@@ -49,14 +51,14 @@ export async function createOrganizationRecords(
   const now = new Date();
   try {
     return await mongoose.connection.transaction(async (session) => {
-      const claimed = await User.updateOne(
+      const claimed = await guardedDb(User).updateOne(
         {
           _id: userId,
           status: 'active',
-          verifiedAt: mongoose.trusted({ $ne: null }),
+          verifiedAt: { $ne: null },
           $or: [
-            { organizationsCreatedCount: mongoose.trusted({ $lt: max }) },
-            { organizationsCreatedCount: mongoose.trusted({ $exists: false }) },
+            { organizationsCreatedCount: { $lt: max } },
+            { organizationsCreatedCount: { $exists: false } },
           ],
         },
         { $inc: { organizationsCreatedCount: 1 } },
@@ -101,6 +103,7 @@ export async function createOrganizationRecords(
             roleId: owner._id,
             status: 'active',
             joinedAt: now,
+            isOwner: true,
           },
         ],
         { session },
@@ -133,17 +136,18 @@ export async function listMyOrganizations(
   limit = 50,
 ) {
   await connectToDatabase();
-  const memberships = await Membership.find({
-    userId,
-    status: 'active',
-    ...(cursor ? { _id: mongoose.trusted({ $gt: cursor }) } : {}),
-  })
+  const memberships = await guardedDb(Membership)
+    .find({
+      userId,
+      status: 'active',
+      ...(cursor ? { _id: { $gt: cursor } } : {}),
+    })
     .sort({ _id: 1 })
     .limit(limit + 1);
   const page = memberships.slice(0, limit);
-  const organizations = await Organization.find({
-    _id: mongoose.trusted({ $in: page.map((entry) => entry.organizationId) }),
-    deletedAt: mongoose.trusted({ $type: 'null' }),
+  const organizations = await guardedDb(Organization).find({
+    _id: { $in: page.map((entry) => entry.organizationId) },
+    deletedAt: { $type: 'null' },
   });
   const byId = new Map(organizations.map((org) => [String(org._id), org]));
   return {
@@ -156,9 +160,9 @@ export async function listMyOrganizations(
 }
 export async function getOrganization(organizationId: mongoose.Types.ObjectId) {
   await connectToDatabase();
-  const organization = await Organization.findOne({
+  const organization = await guardedDb(Organization).findOne({
     _id: organizationId,
-    deletedAt: mongoose.trusted({ $type: 'null' }),
+    deletedAt: { $type: 'null' },
   });
   if (!organization) throw new NotFoundError();
   return organization;
@@ -176,8 +180,8 @@ export async function updateOrganization(
     changes['settings.timezone'] = input.settings.timezone;
   if (input.settings?.locale)
     changes['settings.locale'] = input.settings.locale;
-  const organization = await Organization.findOneAndUpdate(
-    { _id: organizationId, deletedAt: mongoose.trusted({ $type: 'null' }) },
+  const organization = await guardedDb(Organization).findOneAndUpdate(
+    { _id: organizationId, deletedAt: { $type: 'null' } },
     { $set: changes },
     { returnDocument: 'after' },
   );
@@ -206,21 +210,25 @@ export async function switchActiveOrganization(
   if (!membership) throw new NotFoundError();
   const organization = await getOrganization(organizationId);
   await mongoose.connection.transaction(async (session) => {
-    const current = await Membership.findOne({
-      _id: membership._id,
-      organizationId,
-      userId,
-      status: 'active',
-    }).session(session);
+    const current = await guardedDb(Membership)
+      .findOne(
+        tenantQuery(
+          organizationId,
+          { _id: membership._id, userId, status: 'active' },
+          {},
+          false,
+        ),
+      )
+      .session(session);
     if (!current) throw new NotFoundError();
-    const updated = await Session.updateOne(
+    const updated = await guardedDb(Session).updateOne(
       { _id: sessionId, userId, revokedAt: null },
       { $set: { activeOrganizationId: organizationId } },
       { session },
     );
     if (updated.modifiedCount !== 1 && updated.matchedCount !== 1)
       throw new NotFoundError();
-    await User.updateOne(
+    await guardedDb(User).updateOne(
       { _id: userId },
       { $set: { lastUsedOrganizationId: organizationId } },
       { session },
@@ -277,7 +285,7 @@ export async function listRoles(
 ) {
   const rows = await tenantRepository(Role, organizationId).list(
     {},
-    cursor ? { _id: mongoose.trusted({ $gt: cursor }) } : {},
+    cursor ? { _id: { $gt: cursor } } : {},
     limit + 1,
   );
   return {
@@ -400,16 +408,14 @@ export function tenantQuery(
   softDelete = true,
 ) {
   rejectClientOperators(clientFilter);
-  return mongoose.trusted({
+  return {
     $and: [
       { organizationId },
-      ...(softDelete
-        ? [{ deletedAt: mongoose.trusted({ $type: 'null' }) }]
-        : []),
+      ...(softDelete ? [{ deletedAt: { $type: 'null' } }] : []),
       clientFilter,
-      mongoose.trusted(scopeFilter),
+      scopeFilter,
     ],
-  });
+  };
 }
 
 export function tenantRepository<T extends object>(
@@ -423,7 +429,7 @@ export function tenantRepository<T extends object>(
       scopeFilter: Record<string, unknown> = {},
     ) {
       await connectToDatabase();
-      return model.findOne(
+      return guardedDb(model).findOne(
         tenantQuery(organizationId, clientFilter, scopeFilter, softDelete),
       );
     },
@@ -433,7 +439,7 @@ export function tenantRepository<T extends object>(
       limit = 50,
     ) {
       await connectToDatabase();
-      return model
+      return guardedDb(model)
         .find(
           tenantQuery(organizationId, clientFilter, scopeFilter, softDelete),
         )
@@ -450,7 +456,7 @@ export function tenantRepository<T extends object>(
       if ('organizationId' in changes || 'deletedAt' in changes)
         throw new Error('Immutable tenant fields');
       await connectToDatabase();
-      return model.updateOne(
+      return guardedDb(model).updateOne(
         tenantQuery(organizationId, clientFilter, scopeFilter, softDelete),
         { $set: changes },
       );
@@ -462,7 +468,7 @@ export function tenantRepository<T extends object>(
       rejectClientOperators(clientFilter);
       if (!softDelete) throw new Error('Not soft deletable');
       await connectToDatabase();
-      return model.updateOne(
+      return guardedDb(model).updateOne(
         tenantQuery(organizationId, clientFilter, scopeFilter),
         { $set: { deletedAt: new Date() } },
       );
@@ -498,7 +504,7 @@ function constrainedPipeline(
           from: lookup.from,
           let: lookup.let ?? {},
           pipeline: [
-            { $match: { organizationId } },
+            { $match: tenantQuery(organizationId, {}, {}, false) },
             ...constrainedPipeline(lookup.pipeline, organizationId),
           ],
           as: lookup.as,
@@ -532,12 +538,7 @@ export async function tenantAggregate<T extends object>(
 ) {
   await connectToDatabase();
   return model.aggregate([
-    {
-      $match: {
-        organizationId,
-        ...(softDelete ? { deletedAt: { $type: 'null' } } : {}),
-      },
-    },
+    { $match: tenantQuery(organizationId, {}, {}, softDelete) },
     ...constrainedPipeline(pipeline, organizationId),
   ]);
 }

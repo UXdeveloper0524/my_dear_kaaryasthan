@@ -25,7 +25,7 @@ function registeredRoutes(layers: Layer[]): Layer['route'][] {
 describe('route policies', () => {
   it('declares a policy on every route in the real app router', () => {
     const routes = registeredRoutes(routeLayers(app) as Layer[]);
-    expect(routes).toHaveLength(31);
+    expect(routes).toHaveLength(46);
     for (const route of routes) {
       expect(route?.policy, route?.path).toMatchObject({
         kind: expect.stringMatching(/^(public|account|tenant)$/),

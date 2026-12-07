@@ -1,3 +1,4 @@
+import { authOperations } from '../modules/auth/auth-operations-repository.js';
 import type { RequestHandler } from 'express';
 import { UnauthorizedError } from '../errors/app-error.js';
 import { cookies, accessName } from '../lib/auth-cookies.js';
@@ -5,7 +6,6 @@ import { verifyAccess } from '../lib/auth-jwt.js';
 import { db } from '../modules/auth/repository.js';
 import { activeMembership } from '../modules/tenant/access.js';
 import { readEnv } from '../config/env.js';
-import mongoose from 'mongoose';
 
 export const requireAuth: RequestHandler = async (request, response, next) => {
   try {
@@ -33,7 +33,7 @@ export const requireAuth: RequestHandler = async (request, response, next) => {
       ? await activeMembership(user._id, session.activeOrganizationId)
       : null;
     if (session.activeOrganizationId && !selected) {
-      await Session.updateOne(
+      await authOperations.Session.updateOne(
         {
           _id: session._id,
           activeOrganizationId: session.activeOrganizationId,
@@ -46,10 +46,10 @@ export const requireAuth: RequestHandler = async (request, response, next) => {
       now.getTime() - readEnv().SESSION_TOUCH_INTERVAL_SECONDS * 1000,
     );
     if (session.lastSeenAt < cutoff) {
-      await Session.updateOne(
+      await authOperations.Session.updateOne(
         {
           _id: session._id,
-          lastSeenAt: mongoose.trusted({ $lt: cutoff }),
+          lastSeenAt: { $lt: cutoff },
           revokedAt: null,
         },
         { $set: { lastSeenAt: now } },

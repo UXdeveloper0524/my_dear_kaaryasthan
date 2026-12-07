@@ -62,6 +62,7 @@ const sessionSchema = new Schema(
   base,
 );
 sessionSchema.index({ userId: 1, revokedAt: 1, lastSeenAt: -1 });
+sessionSchema.index({ userId: 1, activeOrganizationId: 1, revokedAt: 1 });
 sessionSchema.index({ familyId: 1 });
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 

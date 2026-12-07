@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { migrationTarget, safeMigrationError } from './migration-target.js';
 import { connectToDatabase } from '../src/lib/db.js';
 import {
   AuthAudit,
@@ -10,10 +11,12 @@ import {
 } from '../src/modules/auth/models.js';
 
 async function main() {
-  if (!process.argv.includes('--apply'))
-    throw new Error(
-      'Pass --apply to run the Atlas development index migration',
-    );
+  const databaseName = migrationTarget(
+    process.argv.slice(2),
+    process.env.MONGODB_DB_NAME,
+  );
+  console.log(`Database name: ${databaseName}`);
+  process.env.MONGODB_DB_NAME = databaseName;
   await connectToDatabase();
   const duplicate = await User.aggregate([
     { $match: { deletedAt: null } },
@@ -26,7 +29,7 @@ async function main() {
       'Active duplicate email lookup values require manual review',
     );
   await User.updateMany(
-    { deletedAt: { $exists: false } },
+    { deletedAt: mongoose.trusted({ $exists: false }) },
     { $set: { deletedAt: null } },
   );
   for (const model of [
@@ -57,7 +60,7 @@ async function main() {
     );
   const plan = await User.find({
     emailLookupHmac: 'migration-probe',
-    deletedAt: { $type: 'null' },
+    deletedAt: mongoose.trusted({ $type: 'null' }),
   }).explain('executionStats');
   const stages = JSON.stringify(
     (plan as { queryPlanner?: { winningPlan?: unknown } }).queryPlanner
@@ -71,9 +74,7 @@ async function main() {
 }
 main()
   .catch((error: unknown) => {
-    process.stderr.write(
-      String(error instanceof Error ? error.message : error),
-    );
+    process.stderr.write(safeMigrationError(error));
     process.exitCode = 1;
   })
   .finally(async () => {

@@ -33,7 +33,7 @@ All `/api/v1` routes can return 429 `RATE_LIMITED` under the general limiter. Au
 
 ## Phase 4a tenant routes
 
-All paths begin `/api/v1`. They use the access cookie, `Cache-Control: private, no-store`, `Vary: Origin`, and shared Zod validation. Mutations require `X-CSRF-Token`. The CSRF cookie uses Path `/` so the browser sends it to organization and role routes. Lists use an ObjectId cursor and `limit` (default 50, maximum 100). Other-tenant and invisible resource IDs return 404; a visible but forbidden action returns 403. Organization creation and switching use fail-closed per-user Redis limits of five requests per action per ten minutes.
+All paths begin `/api/v1`. They use the access cookie, `Cache-Control: private, no-store`, `Vary: Origin`, and shared Zod validation. Mutations require `X-CSRF-Token`. The CSRF cookie uses Path `/` so the browser sends it to organization and role routes. Lists use an opaque HMAC-signed cursor and `limit` (default 50, maximum 100); pass `nextCursor` back unchanged. Cursors are bound to the list and user or organization; malformed or altered cursors return 400 `INVALID_CURSOR` or `VALIDATION_ERROR`. Other-tenant and invisible resource IDs return 404; a visible but forbidden action returns 403. Organization creation and switching use fail-closed per-user Redis limits of five requests per action per ten minutes.
 
 | Route                        | Request                 | Success                                                                            | Gate                                                            |
 | ---------------------------- | ----------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -49,6 +49,30 @@ All paths begin `/api/v1`. They use the access cookie, `Cache-Control: private, 
 | DELETE /roles/:roleId        | None                    | `{deleted:true}`                                                                   | `roles.manage`; unassigned custom role only                     |
 
 Login selects an active organization when exactly one membership exists or a remembered active membership exists; otherwise `activeOrganizationId` remains null. Deactivation removes tenant access on the next request. Refresh rechecks membership. No route accepts a caller-supplied organizationId as authorization; the switch request uses it only as a candidate and verifies membership.
+
+## Phase 4b-1 people routes
+
+All paths begin `/api/v1`. Every mutation requires the access cookie and `X-CSRF-Token`, and has a fail-closed per-user limit. Lists use `cursor` and `limit`. Resource IDs outside the active organization return 404. An invitation accept response is always 202 `{accepted:true}` for an invalid, expired, used, wrong-email, or no-longer-authorized token. Acceptance requires a verified signed-in account; its session selects the new organization only when no organization is already active.
+
+| Route                                         | Request                                | Success                            | Policy                                                         |
+| --------------------------------------------- | -------------------------------------- | ---------------------------------- | -------------------------------------------------------------- |
+| GET /memberships                              | `cursor?,limit?`                       | `{items,nextCursor}`               | `members.directory`                                            |
+| GET /memberships/:memberId                    | None                                   | `{member}`                         | `members.directory`                                            |
+| PATCH /memberships/:memberId/role             | `{roleId}`                             | `{changed:true}`                   | `members.invite_and_deactivate`, rank and grant ceiling        |
+| POST /memberships/:memberId/deactivate        | None                                   | `{changed:true}`                   | `members.invite_and_deactivate`                                |
+| POST /memberships/:memberId/reactivate        | None                                   | `{changed:true}`                   | `members.invite_and_deactivate`                                |
+| POST /memberships/me/leave                    | None                                   | `{left:true}`                      | Active non-Owner                                               |
+| GET /invitations                              | `cursor?,limit?`                       | `{items,nextCursor}`               | `members.invite_and_deactivate` Y scope                        |
+| POST /invitations                             | `{email,roleId,departmentId?,teamId?}` | 202 `{accepted:true,invitationId}` | `members.invite_and_deactivate` Y scope; no Owner invite       |
+| POST /invitations/:invitationId/resend        | None                                   | 202 `{accepted:true}`              | `members.invite_and_deactivate` Y scope                        |
+| POST /invitations/:invitationId/revoke        | None                                   | 202 `{accepted:true}`              | `members.invite_and_deactivate` Y scope                        |
+| POST /invitations/accept                      | `{token}`                              | 202 `{accepted:true}`              | Verified account, matching email and inviter authority recheck |
+| POST /ownership-transfers                     | `{memberId,password}`                  | 201 `{id,expiresAt}`               | Current Owner, password and MFA step-up                        |
+| POST /ownership-transfers/:transferId/accept  | `{password}`                           | `{state:"accepted"}`               | Target active member, password and MFA step-up                 |
+| POST /ownership-transfers/:transferId/cancel  | None                                   | `{state:"cancelled"}`              | Initiating Owner                                               |
+| POST /ownership-transfers/:transferId/decline | None                                   | `{state:"declined"}`               | Target active member                                           |
+
+Member directory responses include decrypted email only when `members.view` is Y. Invitations last seven days; one pending invitation per organization and email. Resend has a one-minute cooldown and a limit of five per day. S-scoped invitation creation and department/team assignment are unavailable until 4b-2 supplies real scope resolvers. Ownership transfers expire after 48 hours, permit one pending transfer per organization, and atomically make the former Owner an Admin. The Owner cannot be demoted, deactivated, or leave before transfer.
 
 ## Planned routes by module
 

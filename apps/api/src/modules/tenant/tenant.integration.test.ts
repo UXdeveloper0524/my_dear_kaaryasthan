@@ -17,6 +17,7 @@ import {
   tenantQuery,
   rejectClientOperators,
   tenantAggregate,
+  tenantRepository,
 } from './repository.js';
 import {
   authorize,
@@ -158,7 +159,7 @@ describe('Phase 4a tenancy', () => {
           : [],
       ),
     );
-    expect(routes).toHaveLength(21);
+    expect(routes).toHaveLength(33);
     for (const { method, path } of routes) {
       const reply = await account.agent[method](path).send({});
       expect(reply.status, `${method.toUpperCase()} ${path}`).toBe(403);
@@ -197,7 +198,7 @@ describe('Phase 4a tenancy', () => {
           : [];
       }),
     );
-    expect(routes).toHaveLength(18);
+    expect(routes).toHaveLength(33);
     for (const { method, path } of routes) {
       const reply = await account.agent[method](path).send({});
       expect(
@@ -264,6 +265,137 @@ describe('Phase 4a tenancy', () => {
     ).toThrow();
     expect(() => rejectClientOperators({ nested: { $ne: null } })).toThrow();
   });
+  it('keeps guarded tenant reads and writes inside organization, live-row and scope boundaries', async () => {
+    const one = new mongoose.Types.ObjectId();
+    const two = new mongoose.Types.ObjectId();
+    const [visible, hidden, deleted, foreign] = await Role.create([
+      {
+        organizationId: one,
+        name: 'Visible',
+        nameCanonical: 'visible',
+        rank: 1,
+        deletedAt: null,
+      },
+      {
+        organizationId: one,
+        name: 'Hidden',
+        nameCanonical: 'hidden',
+        rank: 2,
+        deletedAt: null,
+      },
+      {
+        organizationId: one,
+        name: 'Deleted',
+        nameCanonical: 'deleted',
+        rank: 1,
+        deletedAt: new Date(),
+      },
+      {
+        organizationId: two,
+        name: 'Foreign',
+        nameCanonical: 'foreign',
+        rank: 1,
+        deletedAt: null,
+      },
+    ]);
+    const repo = tenantRepository(Role, one);
+    const scope = { rank: 1 };
+    expect((await repo.list({}, scope)).map((row) => String(row._id))).toEqual([
+      String(visible!._id),
+    ]);
+    expect(await repo.findOne({ _id: foreign!._id }, scope)).toBeNull();
+    expect(await repo.findOne({ _id: deleted!._id }, scope)).toBeNull();
+    expect(await repo.findOne({ _id: hidden!._id }, scope)).toBeNull();
+    expect(
+      (await repo.updateOne({ _id: foreign!._id }, { name: 'Changed' }, scope))
+        .matchedCount,
+    ).toBe(0);
+    expect(
+      (await repo.updateOne({ _id: hidden!._id }, { name: 'Changed' }, scope))
+        .matchedCount,
+    ).toBe(0);
+    expect(
+      (await repo.softDelete({ _id: foreign!._id }, scope)).modifiedCount,
+    ).toBe(0);
+    expect((await Role.findById(foreign!._id))?.name).toBe('Foreign');
+    for (const operator of ['$gt', '$ne', '$where', '$regex']) {
+      await expect(repo.list({ rank: { [operator]: 0 } })).rejects.toThrow(
+        'Unsafe client filter',
+      );
+      await expect(
+        repo.updateOne({ rank: { [operator]: 0 } }, { name: 'Changed' }),
+      ).rejects.toThrow('Unsafe client filter');
+    }
+    const filter = tenantQuery(one, { _id: visible!._id }, scope);
+    expect(filter.$and).toHaveLength(4);
+    expect(filter.$and[0]).toEqual({ organizationId: one });
+    expect(filter.$and[1]).toEqual({ deletedAt: { $type: 'null' } });
+    expect(filter.$and[3]).toEqual(scope);
+  });
+  it('rejects filter, sort and malformed cursor injection at list routes', async () => {
+    const account = await loggedIn();
+    await createOrganization(account, 'One');
+    const routes = [
+      '/api/v1/organizations',
+      '/api/v1/roles',
+      '/api/v1/memberships',
+      '/api/v1/invitations',
+    ];
+    const badQueries = [
+      ...['$gt', '$ne', '$where', '$regex'].flatMap((operator) =>
+        ['filter', 'sort', 'cursor'].map((field) => ({
+          [field]: JSON.stringify({ [operator]: 'x' }),
+        })),
+      ),
+      { cursor: 'tampered-cursor' },
+    ];
+    for (const route of routes)
+      for (const query of badQueries)
+        expect(
+          (await account.agent.get(route).query(query)).status,
+          `${route} ${JSON.stringify(query)}`,
+        ).toBe(400);
+  });
+  it('rejects a signed cursor after tampering or reuse on another list or user', async () => {
+    const first = await loggedIn('cursor-first@example.com');
+    const firstOrganizationId = await createOrganization(first, 'Alpha');
+    await createOrganization(first, 'Beta');
+    expect(
+      (
+        await first.agent
+          .post('/api/v1/organizations/switch')
+          .set('X-CSRF-Token', first.csrf)
+          .send({ organizationId: firstOrganizationId })
+      ).status,
+    ).toBe(200);
+    const page = await first.agent
+      .get('/api/v1/organizations')
+      .query({ limit: 1 });
+    expect(page.status).toBe(200);
+    const cursor = page.body.data.nextCursor as string;
+    expect(cursor).toMatch(/^[a-f\d]{24}\.[A-Za-z\d_-]{43}$/i);
+    const tampered = `${cursor.slice(0, -1)}${cursor.endsWith('A') ? 'B' : 'A'}`;
+    expect(
+      (
+        await first.agent
+          .get('/api/v1/organizations')
+          .query({ cursor: tampered })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await first.agent.get('/api/v1/roles').query({ cursor })).status,
+    ).toBe(400);
+    const second = await loggedIn('cursor-second@example.com');
+    await createOrganization(second, 'Gamma');
+    expect(
+      (await second.agent.get('/api/v1/organizations').query({ cursor }))
+        .status,
+    ).toBe(400);
+    const validPage = await first.agent
+      .get('/api/v1/organizations')
+      .query({ cursor });
+    expect(validPage.status, JSON.stringify(validPage.body)).toBe(200);
+  });
   it('rejects unsafe aggregation and cross-tenant lookup collections', async () => {
     const id = new mongoose.Types.ObjectId();
     await expect(
@@ -274,6 +406,49 @@ describe('Phase 4a tenancy', () => {
     await expect(
       tenantAggregate(Role, id, [{ $unionWith: 'users' }]),
     ).rejects.toThrow('Unsafe aggregation');
+  });
+  it('prepends tenant and live-row matches to aggregation and every lookup', async () => {
+    const one = new mongoose.Types.ObjectId();
+    const two = new mongoose.Types.ObjectId();
+    const [own, foreign] = await Role.create([
+      {
+        organizationId: one,
+        name: 'Own',
+        nameCanonical: 'own',
+        rank: 1,
+        deletedAt: null,
+      },
+      {
+        organizationId: two,
+        name: 'Foreign',
+        nameCanonical: 'foreign',
+        rank: 1,
+        deletedAt: null,
+      },
+    ]);
+    await Membership.create([
+      {
+        organizationId: one,
+        userId: new mongoose.Types.ObjectId(),
+        roleId: own!._id,
+        status: 'active',
+        joinedAt: new Date(),
+      },
+      {
+        organizationId: two,
+        userId: new mongoose.Types.ObjectId(),
+        roleId: foreign!._id,
+        status: 'active',
+        joinedAt: new Date(),
+      },
+    ]);
+    const rows = await tenantAggregate(Role, one, [
+      { $lookup: { from: 'memberships', pipeline: [], as: 'members' } },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.name).toBe('Own');
+    expect(rows[0]!.members).toHaveLength(1);
+    expect(rows[0]!.members[0].organizationId).toEqual(one);
   });
   it('creates an organization, requires CSRF, and switches only to an active membership', async () => {
     const { agent, csrf } = await loggedIn();
@@ -411,7 +586,7 @@ describe('Phase 4a tenancy', () => {
       { _id: session!._id },
       { $set: { lastSeenAt: new Date(Date.now() - 600_000) } },
     );
-    const updates = vi.spyOn(Session, 'updateOne');
+    const updates = vi.spyOn(Session.collection, 'updateOne');
     expect((await account.agent.get('/api/v1/auth/me')).status).toBe(200);
     expect((await account.agent.get('/api/v1/auth/me')).status).toBe(200);
     expect(
@@ -526,13 +701,11 @@ describe('Phase 4a tenancy', () => {
     const page = await agent.get('/api/v1/organizations').query({ limit: 1 });
     expect(page.status).toBe(200);
     expect(page.body.data.nextCursor).toBeTruthy();
-    expect(
-      (
-        await agent
-          .get('/api/v1/organizations')
-          .query({ cursor: page.body.data.nextCursor, limit: 1 })
-      ).body.data.items,
-    ).toHaveLength(1);
+    const nextPage = await agent
+      .get('/api/v1/organizations')
+      .query({ cursor: page.body.data.nextCursor, limit: 1 });
+    expect(nextPage.status, JSON.stringify(nextPage.body)).toBe(200);
+    expect(nextPage.body.data.items).toHaveLength(1);
     await agent
       .post('/api/v1/organizations/switch')
       .set('X-CSRF-Token', csrf)

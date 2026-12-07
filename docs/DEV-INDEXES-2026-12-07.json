@@ -1,0 +1,475 @@
+{
+  "databaseName": "kaaryasthan_dev",
+  "indexes": {
+    "users": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "emailLookupHmac_1",
+        "key": {
+          "emailLookupHmac": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "deletedAt": {
+            "$type": "null"
+          }
+        }
+      }
+    ],
+    "sessions": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "userId_1_revokedAt_1_lastSeenAt_-1",
+        "key": {
+          "userId": 1,
+          "revokedAt": 1,
+          "lastSeenAt": -1
+        }
+      },
+      {
+        "name": "userId_1_activeOrganizationId_1_revokedAt_1",
+        "key": {
+          "userId": 1,
+          "activeOrganizationId": 1,
+          "revokedAt": 1
+        }
+      },
+      {
+        "name": "familyId_1",
+        "key": {
+          "familyId": 1
+        }
+      },
+      {
+        "name": "expiresAt_1",
+        "key": {
+          "expiresAt": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "refreshTokens": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "tokenHmac_1",
+        "key": {
+          "tokenHmac": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "familyId_1_usedAt_1",
+        "key": {
+          "familyId": 1,
+          "usedAt": 1
+        }
+      },
+      {
+        "name": "sessionId_1_issuedAt_-1",
+        "key": {
+          "sessionId": 1,
+          "issuedAt": -1
+        }
+      },
+      {
+        "name": "purgeAfter_1",
+        "key": {
+          "purgeAfter": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "authTokens": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "tokenHmac_1",
+        "key": {
+          "tokenHmac": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "purpose_1_tokenPrefix_1",
+        "key": {
+          "purpose": 1,
+          "tokenPrefix": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "userId_1_purpose_1_consumedAt_1",
+        "key": {
+          "userId": 1,
+          "purpose": 1,
+          "consumedAt": 1
+        }
+      },
+      {
+        "name": "expiresAt_1",
+        "key": {
+          "expiresAt": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "authAuditLogs": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "userId_1_occurredAt_-1",
+        "key": {
+          "userId": 1,
+          "occurredAt": -1
+        }
+      },
+      {
+        "name": "event_1_occurredAt_-1",
+        "key": {
+          "event": 1,
+          "occurredAt": -1
+        }
+      },
+      {
+        "name": "purgeAfter_1",
+        "key": {
+          "purgeAfter": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "authNotificationOutbox": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "state_1_nextCheckAt_1_claimedUntil_1",
+        "key": {
+          "state": 1,
+          "nextCheckAt": 1,
+          "claimedUntil": 1
+        },
+        "partialFilterExpression": {
+          "state": "pending"
+        }
+      },
+      {
+        "name": "purgeAfter_1",
+        "key": {
+          "purgeAfter": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "organizations": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "slug_1",
+        "key": {
+          "slug": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "deletedAt": {
+            "$type": "null"
+          }
+        }
+      },
+      {
+        "name": "ownerId_1_deletedAt_1",
+        "key": {
+          "ownerId": 1,
+          "deletedAt": 1
+        }
+      }
+    ],
+    "memberships": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "organizationId_1_userId_1",
+        "key": {
+          "organizationId": 1,
+          "userId": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "organizationId_1",
+        "key": {
+          "organizationId": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "isOwner": true
+        }
+      },
+      {
+        "name": "organizationId_1_roleId_1_status_1",
+        "key": {
+          "organizationId": 1,
+          "roleId": 1,
+          "status": 1
+        }
+      },
+      {
+        "name": "organizationId_1_status_1__id_1",
+        "key": {
+          "organizationId": 1,
+          "status": 1,
+          "_id": 1
+        }
+      },
+      {
+        "name": "userId_1_status_1_organizationId_1",
+        "key": {
+          "userId": 1,
+          "status": 1,
+          "organizationId": 1
+        }
+      },
+      {
+        "name": "userId_1_status_1__id_1",
+        "key": {
+          "userId": 1,
+          "status": 1,
+          "_id": 1
+        }
+      }
+    ],
+    "roles": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "organizationId_1_nameCanonical_1",
+        "key": {
+          "organizationId": 1,
+          "nameCanonical": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "deletedAt": {
+            "$type": "null"
+          }
+        }
+      },
+      {
+        "name": "organizationId_1_rank_1_deletedAt_1",
+        "key": {
+          "organizationId": 1,
+          "rank": 1,
+          "deletedAt": 1
+        }
+      }
+    ],
+    "auditLogs": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "organizationId_1_occurredAt_-1",
+        "key": {
+          "organizationId": 1,
+          "occurredAt": -1
+        }
+      },
+      {
+        "name": "organizationId_1_subjectId_1_occurredAt_-1",
+        "key": {
+          "organizationId": 1,
+          "subjectId": 1,
+          "occurredAt": -1
+        }
+      }
+    ],
+    "systemAuditLogs": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "systemRunId_1_occurredAt_-1",
+        "key": {
+          "systemRunId": 1,
+          "occurredAt": -1
+        }
+      },
+      {
+        "name": "occurredAt_-1",
+        "key": {
+          "occurredAt": -1
+        }
+      },
+      {
+        "name": "throttleKey_1",
+        "key": {
+          "throttleKey": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "throttleKey": {
+            "$type": "string"
+          }
+        }
+      }
+    ],
+    "systemReceipts": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "nonceHmac_1",
+        "key": {
+          "nonceHmac": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "expiresAt_1",
+        "key": {
+          "expiresAt": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "invitations": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "organizationId_1_tokenPrefix_1",
+        "key": {
+          "organizationId": 1,
+          "tokenPrefix": 1
+        },
+        "unique": true
+      },
+      {
+        "name": "organizationId_1_emailLookupHmac_1",
+        "key": {
+          "organizationId": 1,
+          "emailLookupHmac": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "state": "pending"
+        }
+      },
+      {
+        "name": "organizationId_1__id_1",
+        "key": {
+          "organizationId": 1,
+          "_id": 1
+        }
+      },
+      {
+        "name": "expiresAt_1",
+        "key": {
+          "expiresAt": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "lookupRoutes": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "kind_1_tokenPrefix_1",
+        "key": {
+          "kind": 1,
+          "tokenPrefix": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "state": "active"
+        }
+      },
+      {
+        "name": "expiresAt_1",
+        "key": {
+          "expiresAt": 1
+        },
+        "expireAfterSeconds": 0
+      }
+    ],
+    "ownershipTransfers": [
+      {
+        "name": "_id_",
+        "key": {
+          "_id": 1
+        }
+      },
+      {
+        "name": "organizationId_1",
+        "key": {
+          "organizationId": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "state": "pending"
+        }
+      },
+      {
+        "name": "organizationId_1__id_1",
+        "key": {
+          "organizationId": 1,
+          "_id": 1
+        }
+      }
+    ]
+  }
+}

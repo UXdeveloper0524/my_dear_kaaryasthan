@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { permissionKeys, scopes } from './permissions.js';
+import { emailSchema } from './auth.js';
 
 export const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i);
 const reservedSlugs = new Set([
@@ -65,8 +66,11 @@ export const updateRoleSchema = z
     grants: grantsSchema.optional(),
   })
   .refine((value) => Object.keys(value).length > 0);
+export const opaqueCursorSchema = z
+  .string()
+  .regex(/^[a-f\d]{24}\.[A-Za-z\d_-]{43}$/i);
 export const cursorQuerySchema = z.strictObject({
-  cursor: objectIdSchema.optional(),
+  cursor: opaqueCursorSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export const organizationSchema = z.object({
@@ -111,7 +115,7 @@ export const updateOrganizationResponseSchema = z.object({
 export const organizationListResponseSchema = z.object({
   data: z.object({
     items: z.array(organizationSchema),
-    nextCursor: objectIdSchema.nullable(),
+    nextCursor: opaqueCursorSchema.nullable(),
   }),
   meta: z.null(),
   error: z.null(),
@@ -132,7 +136,7 @@ export const roleResponseSchema = z.object({
 export const roleListResponseSchema = z.object({
   data: z.object({
     items: z.array(roleSchema),
-    nextCursor: objectIdSchema.nullable(),
+    nextCursor: opaqueCursorSchema.nullable(),
   }),
   meta: z.null(),
   error: z.null(),
@@ -142,3 +146,81 @@ export const deletedRoleResponseSchema = z.object({
   meta: z.null(),
   error: z.null(),
 });
+
+export const memberIdSchema = z.strictObject({ memberId: objectIdSchema });
+export const emptyMutationSchema = z.strictObject({}).default({});
+export const invitationIdSchema = z.strictObject({
+  invitationId: objectIdSchema,
+});
+export const transferIdSchema = z.strictObject({ transferId: objectIdSchema });
+export const createInvitationSchema = z
+  .strictObject({
+    email: emailSchema,
+    roleId: objectIdSchema,
+    departmentId: objectIdSchema.optional(),
+    teamId: objectIdSchema.optional(),
+  })
+  .refine((value) => !(value.departmentId && value.teamId));
+export const acceptInvitationSchema = z.strictObject({
+  token: z.string().min(40).max(128),
+});
+export const changeMemberRoleSchema = z.strictObject({
+  roleId: objectIdSchema,
+});
+export const createOwnershipTransferSchema = z.strictObject({
+  memberId: objectIdSchema,
+  password: z.string().min(1),
+});
+export const confirmOwnershipTransferSchema = z.strictObject({
+  password: z.string().min(1),
+});
+
+const peopleEnvelope = <T extends z.ZodType>(data: T) =>
+  z.object({ data, meta: z.null(), error: z.null() });
+export const memberSchema = z.object({
+  id: objectIdSchema,
+  name: z.string(),
+  role: z.string(),
+  roleId: objectIdSchema,
+  status: z.enum(['active', 'deactivated']),
+  email: emailSchema.optional(),
+});
+export const memberListResponseSchema = peopleEnvelope(
+  z.object({
+    items: z.array(memberSchema),
+    nextCursor: opaqueCursorSchema.nullable(),
+  }),
+);
+export const memberResponseSchema = peopleEnvelope(
+  z.object({ member: memberSchema }),
+);
+export const changedMemberResponseSchema = peopleEnvelope(
+  z.object({ changed: z.boolean() }),
+);
+export const leftOrganizationResponseSchema = peopleEnvelope(
+  z.object({ left: z.literal(true) }),
+);
+export const invitationSchema = z.object({
+  id: objectIdSchema,
+  roleId: objectIdSchema,
+  state: z.enum(['pending', 'accepted', 'revoked', 'expired']),
+  expiresAt: z.iso.datetime(),
+});
+export const invitationListResponseSchema = peopleEnvelope(
+  z.object({
+    items: z.array(invitationSchema),
+    nextCursor: opaqueCursorSchema.nullable(),
+  }),
+);
+export const createdInvitationResponseSchema = peopleEnvelope(
+  z.object({ accepted: z.literal(true), invitationId: objectIdSchema }),
+);
+export const acceptedInvitationResponseSchema = peopleEnvelope(
+  z.object({ accepted: z.literal(true) }),
+);
+export const createdTransferResponseSchema = peopleEnvelope(
+  z.object({ id: objectIdSchema, expiresAt: z.iso.datetime() }),
+);
+export const finishedTransferResponseSchema = peopleEnvelope(
+  z.object({ state: z.enum(['accepted', 'cancelled', 'declined']) }),
+);

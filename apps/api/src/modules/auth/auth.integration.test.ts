@@ -261,9 +261,10 @@ describe('Phase 3a auth', () => {
       (await agent.post('/api/v1/auth/refresh').set('X-CSRF-Token', csrf))
         .status,
     ).toBe(200);
-    const used = await RefreshToken.findOne({
-      usedAt: mongoose.trusted({ $ne: null }),
+    const usedRow = await RefreshToken.collection.findOne({
+      usedAt: { $ne: null },
     });
+    const used = await RefreshToken.findById(usedRow!._id);
     used!.usedAt = new Date(Date.now() - 11000);
     await used!.save();
     const retry = await request(app)
@@ -383,8 +384,8 @@ describe('Phase 3a auth', () => {
     );
     expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
     expect(
-      await RefreshToken.countDocuments({
-        successorTokenId: mongoose.trusted({ $ne: null }),
+      await RefreshToken.collection.countDocuments({
+        successorTokenId: { $ne: null },
       }),
     ).toBe(1);
   });
@@ -737,8 +738,8 @@ describe('Phase 3b auth', () => {
     expect((await first.agent.get('/api/v1/auth/me')).status).toBe(401);
     expect((await second.agent.get('/api/v1/auth/me')).status).toBe(401);
     expect(
-      await RefreshToken.countDocuments({
-        revokedAt: mongoose.trusted({ $ne: null }),
+      await RefreshToken.collection.countDocuments({
+        revokedAt: { $ne: null },
       }),
     ).toBe(2);
   });

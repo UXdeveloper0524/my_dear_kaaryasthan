@@ -61,4 +61,9 @@ describe('environment validation', () => {
       readEnv({ ...production, WEB_ORIGIN: 'https://app.example.com/path' }),
     ).toThrow('WEB_ORIGIN');
   });
+  it('requires HTTPS for production invitation links', () => {
+    expect(() =>
+      readEnv({ ...production, WEB_PUBLIC_URL: 'http://app.example.com' }),
+    ).toThrow('WEB_PUBLIC_URL');
+  });
 });

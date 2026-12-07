@@ -1,3 +1,4 @@
+import { authOperations } from './auth-operations-repository.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { AppError, UnauthorizedError } from '../../errors/app-error.js';
@@ -46,15 +47,15 @@ export async function db() {
   };
 }
 export async function findUserByEmail(email: string) {
-  const { User } = await db();
+  await db();
   for (const version of [
     activeKeyVersion(),
     ...[1, 2].filter((v) => v !== activeKeyVersion()),
   ]) {
     try {
-      const user = await User.findOne({
+      const user = await authOperations.User.findOne({
         emailLookupHmac: emailHmac(email, version),
-        deletedAt: mongoose.trusted({ $type: 'null' }),
+        deletedAt: { $type: 'null' },
       });
       if (user) return user;
     } catch (error) {
@@ -65,8 +66,8 @@ export async function findUserByEmail(email: string) {
   return null;
 }
 export async function findToken(raw: string, purpose: string) {
-  const { AuthToken } = await db();
-  const token = await AuthToken.findOne({
+  await db();
+  const token = await authOperations.AuthToken.findOne({
     purpose,
     tokenPrefix: raw.slice(0, 16),
   });
@@ -77,13 +78,13 @@ export async function findToken(raw: string, purpose: string) {
   return constantEqual(token.tokenHmac, expected) ? token : null;
 }
 export async function findRefresh(raw: string) {
-  const { RefreshToken } = await db();
+  await db();
   for (const version of [
     activeKeyVersion(),
     ...[1, 2].filter((v) => v !== activeKeyVersion()),
   ]) {
     try {
-      const token = await RefreshToken.findOne({
+      const token = await authOperations.RefreshToken.findOne({
         tokenHmac: tokenHmac(raw, version),
       });
       if (
@@ -171,7 +172,7 @@ async function issueEmailToken(
 ) {
   const { AuthToken } = await db();
   const now = new Date();
-  await AuthToken.updateMany(
+  await authOperations.AuthToken.updateMany(
     { userId, purpose, consumedAt: null },
     { $set: { consumedAt: now } },
   );
@@ -272,21 +273,21 @@ export async function verifyEmail(raw: string, requestId: string, ip: string) {
     token.expiresAt <= now
   )
     throw new AppError(400, 'INVALID_TOKEN', 'Invalid or expired token');
-  const { User, AuthToken } = await db();
+  await db();
   await transaction(async (mongoSession) => {
-    const consumed = await AuthToken.updateOne(
+    const consumed = await authOperations.AuthToken.updateOne(
       {
         _id: token._id,
         consumedAt: null,
-        expiresAt: mongoose.trusted({ $gt: now }),
+        expiresAt: { $gt: now },
       },
       { $set: { consumedAt: now } },
       { session: mongoSession },
     );
     if (consumed.modifiedCount !== 1)
       throw new AppError(400, 'INVALID_TOKEN', 'Invalid or expired token');
-    await User.updateOne(
-      { _id: token.userId, deletedAt: mongoose.trusted({ $type: 'null' }) },
+    await authOperations.User.updateOne(
+      { _id: token.userId, deletedAt: { $type: 'null' } },
       { $set: { status: 'active', verifiedAt: now } },
       { session: mongoSession },
     );
@@ -386,8 +387,8 @@ export async function login(
     );
   }
   if (needsRehash(user.passwordHash)) {
-    const { User } = await db();
-    await User.updateOne(
+    await db();
+    await authOperations.User.updateOne(
       { _id: user._id },
       { $set: { passwordHash: await hashPassword(password) } },
     );
@@ -427,12 +428,12 @@ export async function refresh(raw: string, requestId: string, ip: string) {
     if (now.getTime() - token.usedAt.getTime() <= 10000)
       throw new AppError(409, 'REFRESH_RETRY', 'Retry sign-in request');
     await transaction(async (mongoSession) => {
-      await Session.updateMany(
+      await authOperations.Session.updateMany(
         { familyId: token.familyId },
         { $set: { revokedAt: now } },
         { session: mongoSession },
       );
-      await RefreshToken.updateMany(
+      await authOperations.RefreshToken.updateMany(
         { familyId: token.familyId },
         { $set: { revokedAt: now } },
         { session: mongoSession },
@@ -465,7 +466,7 @@ export async function refresh(raw: string, requestId: string, ip: string) {
     session.activeOrganizationId &&
     !(await activeMembership(user._id, session.activeOrganizationId))
   ) {
-    await Session.updateOne(
+    await authOperations.Session.updateOne(
       { _id: session._id, activeOrganizationId: session.activeOrganizationId },
       { $set: { activeOrganizationId: null } },
     );
@@ -479,7 +480,7 @@ export async function refresh(raw: string, requestId: string, ip: string) {
     ),
   );
   await transaction(async (mongoSession) => {
-    const used = await RefreshToken.updateOne(
+    const used = await authOperations.RefreshToken.updateOne(
       { _id: token._id, usedAt: null, revokedAt: null },
       { $set: { usedAt: now } },
       { session: mongoSession },
@@ -501,12 +502,12 @@ export async function refresh(raw: string, requestId: string, ip: string) {
       ],
       { session: mongoSession },
     );
-    await RefreshToken.updateOne(
+    await authOperations.RefreshToken.updateOne(
       { _id: token._id },
       { $set: { successorTokenId: successor!._id } },
       { session: mongoSession },
     );
-    const updated = await Session.updateOne(
+    const updated = await authOperations.Session.updateOne(
       { _id: session._id, currentRefreshTokenId: token._id, revokedAt: null },
       {
         $set: {
@@ -543,8 +544,8 @@ export async function revokeSession(
   requestId: string,
   ip: string,
 ) {
-  const { Session, RefreshToken } = await db();
-  const session = await Session.findOne({
+  await db();
+  const session = await authOperations.Session.findOne({
     _id: sessionId,
     userId,
     revokedAt: null,
@@ -552,12 +553,12 @@ export async function revokeSession(
   if (!session) throw new AppError(404, 'NOT_FOUND', 'Resource not found');
   const now = new Date();
   await transaction(async (mongoSession) => {
-    await Session.updateOne(
+    await authOperations.Session.updateOne(
       { _id: session._id },
       { $set: { revokedAt: now } },
       { session: mongoSession },
     );
-    await RefreshToken.updateMany(
+    await authOperations.RefreshToken.updateMany(
       { familyId: session.familyId },
       { $set: { revokedAt: now } },
       { session: mongoSession },

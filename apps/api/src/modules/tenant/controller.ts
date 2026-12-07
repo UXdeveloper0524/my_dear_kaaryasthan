@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import type { Request, Response } from 'express';
 import { readEnv } from '../../config/env.js';
 import { ForbiddenError, NotFoundError } from '../../errors/app-error.js';
@@ -8,6 +9,7 @@ import {
   assertRoleGrant,
   grantsFor,
   type TenantContext,
+  type RoleView,
 } from './access.js';
 import * as repo from './repository.js';
 import type { PermissionKey, Scope } from '@kaaryasthan/shared';
@@ -118,12 +120,14 @@ export async function listOrganizations(_request: Request, response: Response) {
   };
   const result = await repo.listMyOrganizations(
     user._id,
-    cursor ? oid(cursor) : undefined,
+    cursor ? oid(decodeCursor(cursor, 'organizations', user._id)) : undefined,
     limit,
   );
   send(response, {
     items: result.items.map((org) => organizationView(org)),
-    nextCursor: result.nextCursor,
+    nextCursor: result.nextCursor
+      ? encodeCursor(result.nextCursor, 'organizations', user._id)
+      : null,
   });
 }
 export async function currentOrganization(
@@ -195,14 +199,16 @@ export async function listRoles(_request: Request, response: Response) {
   };
   const result = await repo.listRoles(
     ctx.organizationId,
-    cursor ? oid(cursor) : undefined,
+    cursor ? oid(decodeCursor(cursor, 'roles', ctx.organizationId)) : undefined,
     limit,
   );
   send(response, {
     items: result.items.map((role) =>
-      roleView(role as typeof role & { name: string }),
+      roleView(role as unknown as RoleView & { name: string }),
     ),
-    nextCursor: result.nextCursor,
+    nextCursor: result.nextCursor
+      ? encodeCursor(result.nextCursor, 'roles', ctx.organizationId)
+      : null,
   });
 }
 export async function getRole(_request: Request, response: Response) {
@@ -213,7 +219,9 @@ export async function getRole(_request: Request, response: Response) {
     organizationId: role.organizationId,
     visible: true,
   });
-  send(response, { role: roleView(role as typeof role & { name: string }) });
+  send(response, {
+    role: roleView(role as unknown as RoleView & { name: string }),
+  });
 }
 export async function createRole(request: Request, response: Response) {
   const ctx = context(response);
@@ -229,7 +237,7 @@ export async function createRole(request: Request, response: Response) {
   );
   send(
     response,
-    { role: roleView(role as typeof role & { name: string }) },
+    { role: roleView(role as unknown as RoleView & { name: string }) },
     null,
     201,
   );
@@ -262,7 +270,7 @@ export async function updateRole(request: Request, response: Response) {
     requestId(response),
   );
   send(response, {
-    role: roleView(updated as typeof updated & { name: string }),
+    role: roleView(updated as unknown as RoleView & { name: string }),
   });
 }
 export async function deleteRole(_request: Request, response: Response) {

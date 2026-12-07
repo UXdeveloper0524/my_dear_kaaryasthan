@@ -149,3 +149,26 @@ export async function recordUserFailure(
     );
   }
 }
+
+export async function limitBucket(
+  category: string,
+  subject: string,
+  maximum: number,
+  seconds: number,
+): Promise<void> {
+  try {
+    const r = redis();
+    const key = `auth:bucket:${category}:${hmac('rate-bucket', subject)}`;
+    const count = await r.incr(key);
+    if (count === 1) await r.expire(key, seconds);
+    if (count > maximum)
+      throw new AppError(429, 'AUTH_RATE_LIMITED', 'Too many requests');
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError(
+      503,
+      'AUTH_RATE_UNAVAILABLE',
+      'Authentication temporarily unavailable',
+    );
+  }
+}

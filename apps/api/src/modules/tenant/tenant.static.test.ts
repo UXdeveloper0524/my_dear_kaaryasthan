@@ -19,6 +19,27 @@ async function sourceFiles(folder: string): Promise<string[]> {
   return nested.flat();
 }
 describe('tenant boundaries', () => {
+  it('allows filter trust and sanitizer exemptions only in migration scripts', async () => {
+    const sourceRoot = join(process.cwd(), 'src');
+    for (const file of await sourceFiles(sourceRoot)) {
+      const name = relative(sourceRoot, file).replaceAll('\\', '/');
+      if (name === 'modules/tenant/tenant.static.test.ts') continue;
+      const code = await readFile(file, 'utf8');
+      const trustCall = new RegExp('\\b(?:mongoose\\.)?' + 'trusted\\s*\\(');
+      expect(trustCall.test(code), name).toBe(false);
+      expect(/sanitizeFilter\s*:\s*false/.test(code), name).toBe(false);
+      if (code.includes('lib/guarded-db.js'))
+        expect(
+          [
+            'modules/auth/auth-operations-repository.ts',
+            'modules/tenant/repository.ts',
+            'modules/tenant/people-repository.ts',
+            'lib/guarded-db.test.ts',
+          ].includes(name),
+          name,
+        ).toBe(true);
+    }
+  });
   it('keeps the generated permission matrix current', () => {
     expect(() =>
       execFileSync(
@@ -57,6 +78,8 @@ describe('tenant boundaries', () => {
     ];
     const allowedModelImports = new Set([
       'src/modules/tenant/repository.ts',
+      'src/modules/tenant/people-repository.ts',
+      'src/modules/auth/auth-operations-repository.ts',
       'src/modules/tenant/system-repository.ts',
       'src/middleware/auth-session.ts',
       'src/modules/auth/controller.ts',
@@ -66,7 +89,7 @@ describe('tenant boundaries', () => {
       'scripts/migrate-auth-indexes.ts',
     ]);
     const modelCall =
-      /\b(?:User|Session|RefreshToken|AuthToken|AuthAudit|AuthNotification|Organization|Membership|Role|TenantAudit|SystemAudit|SystemReceipt)\.(?:find\w*|update\w*|delete\w*|create\w*|countDocuments|aggregate|bulkWrite|populate|insertMany|init)\s*\(/;
+      /\b(?:User|Session|RefreshToken|AuthToken|AuthAudit|AuthNotification|Organization|Membership|Role|Invitation|LookupRoute|OwnershipTransfer|TenantAudit|SystemAudit|SystemReceipt)\.(?:find\w*|update\w*|delete\w*|create\w*|countDocuments|aggregate|bulkWrite|populate|insertMany|init)\s*\(/;
     for (const file of files) {
       const name = relative(root, file).replaceAll('\\', '/');
       if (name.endsWith('.test.ts') || name.endsWith('/models.ts')) continue;

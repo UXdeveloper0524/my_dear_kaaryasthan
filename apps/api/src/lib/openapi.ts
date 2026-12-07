@@ -42,9 +42,30 @@ import {
   roleResponseSchema,
   roleListResponseSchema,
   deletedRoleResponseSchema,
+  memberListResponseSchema,
+  memberResponseSchema,
+  changedMemberResponseSchema,
+  leftOrganizationResponseSchema,
+  invitationListResponseSchema,
+  createdInvitationResponseSchema,
+  acceptedInvitationResponseSchema,
+  createdTransferResponseSchema,
+  finishedTransferResponseSchema,
+  createInvitationSchema,
+  acceptInvitationSchema,
+  changeMemberRoleSchema,
+  createOwnershipTransferSchema,
+  confirmOwnershipTransferSchema,
 } from '@kaaryasthan/shared';
 const schema = (value: z.ZodType) =>
   z.toJSONSchema(value, { target: 'openapi-3.0' });
+const pathParameter = (name: string) => [
+  { in: 'path', name, required: true, schema: { type: 'string' } },
+];
+const pageParameters = [
+  { in: 'query', name: 'cursor', schema: { type: 'string' } },
+  { in: 'query', name: 'limit', schema: { type: 'integer' } },
+];
 const authResponse = (value: z.ZodType) => ({
   description: 'Successful auth response',
   content: { 'application/json': { schema: schema(value) } },
@@ -174,6 +195,122 @@ export const openApiDocument = {
         summary: 'Delete custom role',
         responses: { '200': authResponse(deletedRoleResponseSchema) },
       },
+    },
+    '/api/v1/memberships': {
+      get: {
+        summary: 'List member directory',
+        parameters: pageParameters,
+        responses: { '200': authResponse(memberListResponseSchema) },
+      },
+    },
+    '/api/v1/memberships/me/leave': {
+      post: authPost(
+        'Leave the active organization',
+        undefined,
+        leftOrganizationResponseSchema,
+      ),
+    },
+    '/api/v1/memberships/{memberId}': {
+      parameters: pathParameter('memberId'),
+      get: {
+        summary: 'Get visible member',
+        responses: { '200': authResponse(memberResponseSchema) },
+      },
+    },
+    '/api/v1/memberships/{memberId}/role': {
+      parameters: pathParameter('memberId'),
+      patch: authPost(
+        'Change member role',
+        changeMemberRoleSchema,
+        changedMemberResponseSchema,
+      ),
+    },
+    '/api/v1/memberships/{memberId}/deactivate': {
+      parameters: pathParameter('memberId'),
+      post: authPost(
+        'Deactivate member',
+        undefined,
+        changedMemberResponseSchema,
+      ),
+    },
+    '/api/v1/memberships/{memberId}/reactivate': {
+      parameters: pathParameter('memberId'),
+      post: authPost(
+        'Reactivate member',
+        undefined,
+        changedMemberResponseSchema,
+      ),
+    },
+    '/api/v1/invitations': {
+      get: {
+        summary: 'List invitations',
+        parameters: pageParameters,
+        responses: { '200': authResponse(invitationListResponseSchema) },
+      },
+      post: authPost(
+        'Invite a member',
+        createInvitationSchema,
+        createdInvitationResponseSchema,
+        '202',
+      ),
+    },
+    '/api/v1/invitations/accept': {
+      post: authPost(
+        'Accept an invitation',
+        acceptInvitationSchema,
+        acceptedInvitationResponseSchema,
+        '202',
+      ),
+    },
+    '/api/v1/invitations/{invitationId}/resend': {
+      parameters: pathParameter('invitationId'),
+      post: authPost(
+        'Resend invitation',
+        undefined,
+        acceptedInvitationResponseSchema,
+        '202',
+      ),
+    },
+    '/api/v1/invitations/{invitationId}/revoke': {
+      parameters: pathParameter('invitationId'),
+      post: authPost(
+        'Revoke invitation',
+        undefined,
+        acceptedInvitationResponseSchema,
+        '202',
+      ),
+    },
+    '/api/v1/ownership-transfers': {
+      post: authPost(
+        'Initiate ownership transfer',
+        createOwnershipTransferSchema,
+        createdTransferResponseSchema,
+        '201',
+      ),
+    },
+    '/api/v1/ownership-transfers/{transferId}/accept': {
+      parameters: pathParameter('transferId'),
+      post: authPost(
+        'Accept ownership transfer',
+        confirmOwnershipTransferSchema,
+        finishedTransferResponseSchema,
+      ),
+    },
+    '/api/v1/ownership-transfers/{transferId}/cancel': {
+      parameters: pathParameter('transferId'),
+      post: authPost(
+        'Cancel ownership transfer',
+        undefined,
+        finishedTransferResponseSchema,
+      ),
+    },
+    '/api/v1/ownership-transfers/{transferId}/decline': {
+      parameters: pathParameter('transferId'),
+      post: authPost(
+        'Decline ownership transfer',
+        undefined,
+        finishedTransferResponseSchema,
+      ),
     },
     '/api/v1/auth/csrf': {
       get: {
