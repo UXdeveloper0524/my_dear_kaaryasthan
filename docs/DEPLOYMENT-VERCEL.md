@@ -95,6 +95,8 @@ Phase 3b forgot-password returns 202 before account lookup; `waitUntil` keeps th
 
 Phase 4b-1 adds no secrets. Invitation links use only `WEB_PUBLIC_URL`, which must be HTTPS in production, and carry the token in a fragment. The API never builds links from request headers. Invitation delivery runs after commit with `waitUntil`; failed delivery leaves the invitation active for authorized resend and does not change the generic HTTP response. Role-change, deactivation, and transfer notifications use the secret-free auth notification outbox. Apply the extended tenant index migration in Atlas dev and inspect its partial-index explain output before Preview or Production.
 
+Phase 4b-2 adds no environment variables. `departments`, `teams`, `memberProfiles`, `leave`, and membership department lookups require the extended tenant migration. In `apps/api/.env.local`, confirm `MONGODB_DB_NAME=kaaryasthan_dev` without displaying the URI. Run `pnpm --filter @kaaryasthan/api migrate:tenant-indexes --apply` from the repo root. The script prints only the database name and index names. The temporary explain check uses `kaaryasthan_explain_tmp`, refuses a preexisting collection there, seeds 5,000 synthetic memberships and leaves, prints `executionStats`, then drops only its two collections. Run it from `apps/api` with `node --env-file=.env.local --import tsx scripts/explain-phase4b2.ts`.
+
 Define schedules in `vercel.json` under `crons`, pointing at internal endpoints, for example:
 
 - SLA and blocker scan: every minute (Pro)

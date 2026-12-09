@@ -14,6 +14,7 @@ const userSchema = new Schema(
     emailEncrypted: { type: encrypted, required: true },
     keyVersion: { type: Number, required: true },
     displayName: { type: String, required: true },
+    timezone: { type: String, default: 'Asia/Kolkata' },
     passwordHash: { type: String, required: true },
     credentialVersion: { type: Number, default: 0 },
     organizationsCreatedCount: { type: Number, default: 0 },

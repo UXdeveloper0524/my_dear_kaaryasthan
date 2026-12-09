@@ -40,6 +40,7 @@ export type Resource = {
   ownerId?: mongoose.Types.ObjectId;
   assigneeId?: mongoose.Types.ObjectId;
   projectId?: mongoose.Types.ObjectId;
+  departmentId?: mongoose.Types.ObjectId | null;
 };
 export type ScopeResolver = (
   context: TenantContext,
@@ -97,7 +98,8 @@ export async function authorize(
     if (await resolveS(context, resource))
       return resource._id ? { _id: resource._id } : { _id: { $in: [] } };
   }
-  throw new ForbiddenError();
+  if (!resource._id) throw new ForbiddenError();
+  throw new NotFoundError();
 }
 export function assertRoleGrant(
   actor: TenantContext,

@@ -10,3 +10,5 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@vercel/functions@3.11.4'
   - '@vercel/oidc@5.0.0'
+  - mongodb-memory-server-core@12.0.0
+  - mongodb-memory-server@12.0.0

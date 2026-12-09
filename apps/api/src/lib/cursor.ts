@@ -2,7 +2,16 @@ import mongoose from 'mongoose';
 import { AppError } from '../errors/app-error.js';
 import { constantEqual, hmac } from './auth-crypto.js';
 
-type CursorList = 'organizations' | 'roles' | 'memberships' | 'invitations';
+type CursorList =
+  | 'organizations'
+  | 'roles'
+  | 'memberships'
+  | 'members-scoped'
+  | 'invitations'
+  | 'departments'
+  | 'teams'
+  | 'leave-mine'
+  | 'leave-pending';
 const pattern = /^([a-f\d]{24})\.([A-Za-z\d_-]{43})$/i;
 const sortId = '_id:asc';
 

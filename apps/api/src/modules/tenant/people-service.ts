@@ -26,6 +26,14 @@ import {
   type TenantContext,
 } from './access.js';
 import * as repo from './people-repository.js';
+import { writeTenantDeniedAudit } from './repository.js';
+import {
+  managesMember,
+  scopedMemberFilter,
+  managesDepartment,
+  leadsTeam,
+  resolvedAssignments,
+} from './scope-repository.js';
 import {
   invitationMessage,
   roleChangeNotice,
@@ -115,15 +123,12 @@ export async function members(ctx: TenantContext, cursor?: string, limit = 50) {
     cursor ? id(cursor) : undefined,
     limit,
   );
-  const includeEmail = grantsFor(ctx.role)['members.view'] === 'Y';
   const users = new Map(data.users.map((user) => [String(user._id), user]));
-  const roles = new Map(data.roles.map((role) => [String(role._id), role]));
   return {
     items: data.page.flatMap((membership) => {
       const user = users.get(String(membership.userId));
-      const role = roles.get(String(membership.roleId));
-      return user && role
-        ? [viewMember({ membership, user, role }, includeEmail)]
+      return user
+        ? [{ id: String(membership._id), name: user.displayName, avatar: null }]
         : [];
     }),
     nextCursor: data.nextCursor,
@@ -131,28 +136,128 @@ export async function members(ctx: TenantContext, cursor?: string, limit = 50) {
 }
 export async function member(ctx: TenantContext, memberId: string) {
   const row = await repo.memberById(ctx.organizationId, id(memberId));
-  await authorize(ctx, 'members.directory', {
-    organizationId: ctx.organizationId,
-    visible: true,
-    _id: row.membership._id,
-  });
+  await authorize(
+    ctx,
+    'members.view',
+    {
+      organizationId: ctx.organizationId,
+      visible: true,
+      _id: row.membership._id,
+      departmentId: row.membership.departmentId,
+    },
+    async () =>
+      managesMember(ctx.organizationId, ctx.membership._id, row.membership),
+  );
   return viewMember(row, grantsFor(ctx.role)['members.view'] === 'Y');
+}
+export async function scopedMembers(
+  ctx: TenantContext,
+  cursor?: string,
+  limit = 50,
+) {
+  const grant = grantsFor(ctx.role)['members.view'];
+  if (!grant) throw new ForbiddenError();
+  const memberScope =
+    grant === 'S'
+      ? await scopedMemberFilter(ctx.organizationId, ctx.membership._id)
+      : undefined;
+  const filter = grant === 'O' ? { userId: ctx.userId } : {};
+  const data = await repo.listMembers(
+    ctx.organizationId,
+    cursor ? id(cursor) : undefined,
+    limit,
+    filter,
+    memberScope,
+  );
+  const users = new Map(data.users.map((user) => [String(user._id), user]));
+  const roles = new Map(data.roles.map((role) => [String(role._id), role]));
+  return {
+    items: data.page.flatMap((membership) => {
+      const user = users.get(String(membership.userId)),
+        role = roles.get(String(membership.roleId));
+      return user && role
+        ? [viewMember({ membership, user, role }, grant === 'Y')]
+        : [];
+    }),
+    nextCursor: data.nextCursor,
+  };
 }
 async function actorCanManage(
   ctx: TenantContext,
   targetRank: number,
   targetId: Id,
+  assignment?: { departmentId?: Id | null; teamId?: Id | null },
+  targetMember?: { _id: Id; departmentId?: Id | null },
 ) {
-  await authorize(ctx, 'members.invite_and_deactivate', {
-    organizationId: ctx.organizationId,
-    visible: true,
-    _id: targetId,
-  });
+  await authorize(
+    ctx,
+    'members.invite_and_deactivate',
+    {
+      organizationId: ctx.organizationId,
+      visible: true,
+      _id: targetId,
+    },
+    async () => {
+      if (targetMember)
+        return managesMember(
+          ctx.organizationId,
+          ctx.membership._id,
+          targetMember,
+        );
+      if (
+        assignment?.teamId &&
+        (await leadsTeam(
+          ctx.organizationId,
+          ctx.membership._id,
+          assignment.teamId,
+        ))
+      )
+        return true;
+      return (
+        !!assignment?.departmentId &&
+        (await managesDepartment(
+          ctx.organizationId,
+          ctx.membership._id,
+          assignment.departmentId,
+        ))
+      );
+    },
+  );
+  if (targetRank >= ctx.role.rank) throw new ForbiddenError();
+}
+async function invitationAssignment(
+  ctx: TenantContext,
+  departmentId?: string,
+  teamId?: string,
+) {
+  const grant = grantsFor(ctx.role)['members.invite_and_deactivate'];
+  if (grant === 'S' && !departmentId && !teamId) throw new NotFoundError();
+  const assignment = await repo.resolveInvitationAssignment(
+    ctx.organizationId,
+    departmentId ? id(departmentId) : undefined,
+    teamId ? id(teamId) : undefined,
+  );
   if (
-    grantsFor(ctx.role)['members.invite_and_deactivate'] !== 'Y' ||
-    targetRank >= ctx.role.rank
+    grant === 'S' &&
+    !(
+      assignment.teamId &&
+      (await leadsTeam(
+        ctx.organizationId,
+        ctx.membership._id,
+        assignment.teamId,
+      ))
+    ) &&
+    !(
+      assignment.departmentId &&
+      (await managesDepartment(
+        ctx.organizationId,
+        ctx.membership._id,
+        assignment.departmentId,
+      ))
+    )
   )
-    throw new ForbiddenError();
+    throw new NotFoundError();
+  return assignment;
 }
 export async function invite(
   ctx: TenantContext,
@@ -169,9 +274,13 @@ export async function invite(
   const organization = await repo.getOrganizationForPeople(ctx.organizationId);
   const role = await repo.getPeopleRole(ctx.organizationId, id(input.roleId));
   if (role.builtInKey === 'Owner') throw new ForbiddenError();
-  await actorCanManage(ctx, role.rank, role._id);
+  const assignment = await invitationAssignment(
+    ctx,
+    input.departmentId,
+    input.teamId,
+  );
+  await actorCanManage(ctx, role.rank, role._id, assignment);
   assertRoleGrant(ctx, role.rank, grantsFor(role));
-  if (input.departmentId || input.teamId) throw new ForbiddenError(); // S resolution arrives in 4b-2.
   await limitBucket(
     'invitation-org-day',
     String(ctx.organizationId),
@@ -193,6 +302,8 @@ export async function invite(
     emailLookupHmac: emailHmac(normalized),
     emailEncrypted: encrypt('invitation-email', normalized),
     roleId: role._id,
+    departmentId: assignment.departmentId ?? undefined,
+    teamId: assignment.teamId ?? undefined,
     tokenPrefix: raw.slice(0, 16),
     tokenHmac: purposeTokenHmac(raw, 'invitation'),
     keyVersion: activeKeyVersion(),
@@ -223,12 +334,26 @@ export async function invitations(
   cursor?: string,
   limit = 50,
 ) {
-  if (grantsFor(ctx.role)['members.invite_and_deactivate'] !== 'Y')
+  if (!grantsFor(ctx.role)['members.invite_and_deactivate'])
     throw new ForbiddenError();
+  const grant = grantsFor(ctx.role)['members.invite_and_deactivate'];
+  const assignments =
+    grant === 'S'
+      ? await resolvedAssignments(ctx.organizationId, ctx.membership._id)
+      : null;
+  const scopeFilter = assignments
+    ? {
+        $or: [
+          { departmentId: { $in: assignments.departmentIds } },
+          { teamId: { $in: assignments.teams.map((team) => team._id) } },
+        ],
+      }
+    : {};
   const result = await repo.listInvitations(
     ctx.organizationId,
     cursor ? id(cursor) : undefined,
     limit,
+    scopeFilter,
   );
   return {
     items: result.items.map((row) => ({
@@ -261,7 +386,16 @@ export async function resend(
     return generic();
   }
   const role = await repo.getPeopleRole(ctx.organizationId, row.roleId);
-  await actorCanManage(ctx, role.rank, row._id);
+  await actorCanManage(
+    ctx,
+    role.rank,
+    row._id,
+    await invitationAssignment(
+      ctx,
+      row.departmentId ? String(row.departmentId) : undefined,
+      row.teamId ? String(row.teamId) : undefined,
+    ),
+  );
   const raw = newToken();
   const updated = await repo.resendInvitation(
     ctx.organizationId,
@@ -316,7 +450,16 @@ export async function revoke(
     return generic();
   }
   const role = await repo.getPeopleRole(ctx.organizationId, row.roleId);
-  await actorCanManage(ctx, role.rank, row._id);
+  await actorCanManage(
+    ctx,
+    role.rank,
+    row._id,
+    await invitationAssignment(
+      ctx,
+      row.departmentId ? String(row.departmentId) : undefined,
+      row.teamId ? String(row.teamId) : undefined,
+    ),
+  );
   await repo.changeInvitationState(
     ctx.organizationId,
     row._id,
@@ -370,6 +513,21 @@ export async function accept(
       requestId,
     });
   } catch (error) {
+    if (error instanceof AppError && error.code === 'TEAM_MEMBER_LIMIT') {
+      try {
+        await writeTenantDeniedAudit(
+          route.organizationId,
+          principal.user._id,
+          'team.member_limit_reached',
+          invitation._id,
+          requestId,
+        );
+      } catch {
+        throw new AppError(503, 'AUDIT_UNAVAILABLE', 'Audit unavailable');
+      }
+      throw error;
+    }
+    if (error instanceof AppError && error.statusCode === 409) return generic();
     if ([11000, 112, 251].includes((error as { code?: number }).code ?? -1))
       return generic();
     throw error;
@@ -416,6 +574,8 @@ export async function roleChange(
       ctx,
       Math.max(target.role.rank, role.rank),
       target.membership._id,
+      undefined,
+      target.membership,
     );
     assertRoleGrant(ctx, role.rank, grantsFor(role));
     await repo.changeMemberRole(
@@ -451,7 +611,13 @@ export async function memberState(
       target.membership.isOwner
     )
       throw new ForbiddenError();
-    await actorCanManage(ctx, target.role.rank, target.membership._id);
+    await actorCanManage(
+      ctx,
+      target.role.rank,
+      target.membership._id,
+      undefined,
+      target.membership,
+    );
     await repo.setMemberState(
       ctx.organizationId,
       ctx.userId,

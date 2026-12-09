@@ -18,6 +18,20 @@ import {
   emptyMutationSchema,
   emptyQuerySchema,
 } from '@kaaryasthan/shared';
+import {
+  departmentIdSchema,
+  teamIdSchema,
+  teamMemberIdSchema,
+  leaveIdSchema,
+  createDepartmentSchema,
+  updateDepartmentSchema,
+  createTeamSchema,
+  updateTeamSchema,
+  addTeamMemberSchema,
+  changeMemberDepartmentSchema,
+  updateProfileSchema,
+  createLeaveSchema,
+} from '@kaaryasthan/shared';
 import { requireAuth } from '../../middleware/auth-session.js';
 import { requireCsrf } from '../../middleware/auth-csrf.js';
 import {
@@ -27,6 +41,7 @@ import {
 } from '../../middleware/validate.js';
 import * as controller from './controller.js';
 import * as people from './people-controller.js';
+import * as structure from './structure-controller.js';
 import {
   registerRoute,
   type RoutePolicy,
@@ -44,7 +59,9 @@ export const tenantRoutePermissions = {
   'PATCH /roles/:roleId': 'roles.manage',
   'DELETE /roles/:roleId': 'roles.manage',
   'GET /memberships': 'members.directory',
-  'GET /memberships/:memberId': 'members.directory',
+  'GET /memberships/scoped': 'members.view',
+  'GET /memberships/:memberId': 'members.view',
+  'PATCH /memberships/:memberId/department': 'departments_and_teams.manage',
   'PATCH /memberships/:memberId/role': 'members.invite_and_deactivate',
   'POST /memberships/:memberId/deactivate': 'members.invite_and_deactivate',
   'POST /memberships/:memberId/reactivate': 'members.invite_and_deactivate',
@@ -58,6 +75,26 @@ export const tenantRoutePermissions = {
   'POST /ownership-transfers/:transferId/accept': 'organization.view',
   'POST /ownership-transfers/:transferId/cancel': 'organization.manage',
   'POST /ownership-transfers/:transferId/decline': 'organization.view',
+  'GET /departments': 'departments_and_teams.view',
+  'POST /departments': 'departments_and_teams.manage',
+  'GET /departments/:departmentId': 'departments_and_teams.view',
+  'PATCH /departments/:departmentId': 'departments_and_teams.manage',
+  'DELETE /departments/:departmentId': 'departments_and_teams.manage',
+  'GET /teams': 'departments_and_teams.view',
+  'POST /teams': 'departments_and_teams.manage',
+  'GET /teams/:teamId': 'departments_and_teams.view',
+  'PATCH /teams/:teamId': 'departments_and_teams.manage',
+  'DELETE /teams/:teamId': 'departments_and_teams.manage',
+  'POST /teams/:teamId/members': 'departments_and_teams.manage',
+  'DELETE /teams/:teamId/members/:memberId': 'departments_and_teams.manage',
+  'GET /profiles/me': 'profile.self_manage',
+  'PATCH /profiles/me': 'profile.self_manage',
+  'POST /leave': 'leave.request',
+  'GET /leave/mine': 'leave.request',
+  'GET /leave/pending': 'leave.approve',
+  'POST /leave/:leaveId/approve': 'leave.approve',
+  'POST /leave/:leaveId/reject': 'leave.approve',
+  'POST /leave/:leaveId/cancel': 'leave.request',
 } as const;
 const accountPolicy = { kind: 'account' } as const;
 function tenantPolicy(
@@ -74,6 +111,10 @@ tenantRoutes.use((request, _response, next) =>
     'memberships',
     'invitations',
     'ownership-transfers',
+    'departments',
+    'teams',
+    'profiles',
+    'leave',
   ].includes(request.path.split('/')[1] ?? '')
     ? next()
     : next('router'),
@@ -176,6 +217,14 @@ registerRoute(
 );
 registerRoute(
   tenantRoutes,
+  'get',
+  '/memberships/scoped',
+  tenantPolicy('members.view'),
+  validateQuery(cursorQuerySchema),
+  people.listScopedMembers,
+);
+registerRoute(
+  tenantRoutes,
   'post',
   '/memberships/me/leave',
   tenantPolicy('organization.view'),
@@ -187,10 +236,20 @@ registerRoute(
   tenantRoutes,
   'get',
   '/memberships/:memberId',
-  tenantPolicy('members.directory'),
+  tenantPolicy('members.view'),
   validateParams(memberIdSchema),
   validateQuery(emptyQuerySchema),
   people.getMember,
+);
+registerRoute(
+  tenantRoutes,
+  'patch',
+  '/memberships/:memberId/department',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateParams(memberIdSchema),
+  validateBody(changeMemberDepartmentSchema),
+  structure.changeDepartment,
 );
 registerRoute(
   tenantRoutes,
@@ -306,4 +365,183 @@ registerRoute(
   validateParams(transferIdSchema),
   validateBody(emptyMutationSchema),
   people.declineTransfer,
+);
+
+registerRoute(
+  tenantRoutes,
+  'get',
+  '/departments',
+  tenantPolicy('departments_and_teams.view'),
+  validateQuery(cursorQuerySchema),
+  structure.departments,
+);
+registerRoute(
+  tenantRoutes,
+  'post',
+  '/departments',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateBody(createDepartmentSchema),
+  structure.createDepartment,
+);
+registerRoute(
+  tenantRoutes,
+  'get',
+  '/departments/:departmentId',
+  tenantPolicy('departments_and_teams.view'),
+  validateParams(departmentIdSchema),
+  structure.department,
+);
+registerRoute(
+  tenantRoutes,
+  'patch',
+  '/departments/:departmentId',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateParams(departmentIdSchema),
+  validateBody(updateDepartmentSchema),
+  structure.updateDepartment,
+);
+registerRoute(
+  tenantRoutes,
+  'delete',
+  '/departments/:departmentId',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateParams(departmentIdSchema),
+  structure.deleteDepartment,
+);
+registerRoute(
+  tenantRoutes,
+  'get',
+  '/teams',
+  tenantPolicy('departments_and_teams.view'),
+  validateQuery(cursorQuerySchema),
+  structure.teams,
+);
+registerRoute(
+  tenantRoutes,
+  'post',
+  '/teams',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateBody(createTeamSchema),
+  structure.createTeam,
+);
+registerRoute(
+  tenantRoutes,
+  'get',
+  '/teams/:teamId',
+  tenantPolicy('departments_and_teams.view'),
+  validateParams(teamIdSchema),
+  structure.team,
+);
+registerRoute(
+  tenantRoutes,
+  'patch',
+  '/teams/:teamId',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateParams(teamIdSchema),
+  validateBody(updateTeamSchema),
+  structure.updateTeam,
+);
+registerRoute(
+  tenantRoutes,
+  'delete',
+  '/teams/:teamId',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateParams(teamIdSchema),
+  structure.deleteTeam,
+);
+registerRoute(
+  tenantRoutes,
+  'post',
+  '/teams/:teamId/members',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateParams(teamIdSchema),
+  validateBody(addTeamMemberSchema),
+  structure.addTeamMember,
+);
+registerRoute(
+  tenantRoutes,
+  'delete',
+  '/teams/:teamId/members/:memberId',
+  tenantPolicy('departments_and_teams.manage'),
+  requireCsrf,
+  validateParams(teamMemberIdSchema),
+  structure.removeTeamMember,
+);
+registerRoute(
+  tenantRoutes,
+  'get',
+  '/profiles/me',
+  tenantPolicy('profile.self_manage'),
+  structure.profile,
+);
+registerRoute(
+  tenantRoutes,
+  'patch',
+  '/profiles/me',
+  tenantPolicy('profile.self_manage'),
+  requireCsrf,
+  validateBody(updateProfileSchema),
+  structure.updateProfile,
+);
+registerRoute(
+  tenantRoutes,
+  'post',
+  '/leave',
+  tenantPolicy('leave.request'),
+  requireCsrf,
+  validateBody(createLeaveSchema),
+  structure.createLeave,
+);
+registerRoute(
+  tenantRoutes,
+  'get',
+  '/leave/mine',
+  tenantPolicy('leave.request'),
+  validateQuery(cursorQuerySchema),
+  structure.leaveMine,
+);
+registerRoute(
+  tenantRoutes,
+  'get',
+  '/leave/pending',
+  tenantPolicy('leave.approve'),
+  validateQuery(cursorQuerySchema),
+  structure.leavePending,
+);
+registerRoute(
+  tenantRoutes,
+  'post',
+  '/leave/:leaveId/approve',
+  tenantPolicy('leave.approve'),
+  requireCsrf,
+  validateParams(leaveIdSchema),
+  validateBody(emptyMutationSchema),
+  structure.decideLeave,
+);
+registerRoute(
+  tenantRoutes,
+  'post',
+  '/leave/:leaveId/reject',
+  tenantPolicy('leave.approve'),
+  requireCsrf,
+  validateParams(leaveIdSchema),
+  validateBody(emptyMutationSchema),
+  structure.decideLeave,
+);
+registerRoute(
+  tenantRoutes,
+  'post',
+  '/leave/:leaveId/cancel',
+  tenantPolicy('leave.request'),
+  requireCsrf,
+  validateParams(leaveIdSchema),
+  validateBody(emptyMutationSchema),
+  structure.decideLeave,
 );

@@ -159,7 +159,7 @@ describe('Phase 4a tenancy', () => {
           : [],
       ),
     );
-    expect(routes).toHaveLength(33);
+    expect(routes).toHaveLength(47);
     for (const { method, path } of routes) {
       const reply = await account.agent[method](path).send({});
       expect(reply.status, `${method.toUpperCase()} ${path}`).toBe(403);
@@ -198,7 +198,7 @@ describe('Phase 4a tenancy', () => {
           : [];
       }),
     );
-    expect(routes).toHaveLength(33);
+    expect(routes).toHaveLength(55);
     for (const { method, path } of routes) {
       const reply = await account.agent[method](path).send({});
       expect(
@@ -1271,7 +1271,7 @@ describe('Phase 4a tenancy', () => {
     expect(list.status, JSON.stringify(list.body)).toBe(200);
     expect(list.body.data.items).toEqual([]);
     expect((await account.agent.get(`/api/v1/roles/${roleId}`)).status).toBe(
-      403,
+      404,
     );
     const current = await account.agent.get('/api/v1/organizations/current');
     expect(current.status).toBe(200);

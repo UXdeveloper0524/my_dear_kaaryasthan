@@ -216,6 +216,7 @@ export async function getRole(_request: Request, response: Response) {
   const { roleId } = response.locals.params as { roleId: string };
   const role = await repo.roleById(ctx.organizationId, oid(roleId));
   await authorize(ctx, 'roles.view', {
+    _id: role._id,
     organizationId: role.organizationId,
     visible: true,
   });

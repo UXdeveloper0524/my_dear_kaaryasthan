@@ -10,7 +10,18 @@ import {
   OwnershipTransfer,
   Role,
   TenantAudit,
+  Department,
+  Team,
 } from './models.js';
+import { clearAssignments } from './structure-repository.js';
+import {
+  managesDepartment,
+  leadsTeam,
+  managesMember,
+  scopeCaps,
+  assertScopedMemberCap,
+  type MemberScope,
+} from './scope-repository.js';
 import { AuthNotification, Session, User } from '../auth/models.js';
 import { tenantQuery } from './repository.js';
 import { authorize, assertRoleGrant, grantsFor } from './access.js';
@@ -21,6 +32,131 @@ type Id = mongoose.Types.ObjectId;
 type Tx = mongoose.ClientSession;
 const denied = () =>
   new AppError(409, 'MEMBERSHIP_CONFLICT', 'Membership change unavailable');
+
+async function checkMemberWriteScope(
+  organizationId: Id,
+  actorId: Id,
+  target: { _id: Id; departmentId?: Id | null; roleId: Id },
+  session: Tx,
+) {
+  const actor = await memberByUser(organizationId, actorId, session);
+  const targetRole = await guardedDb(Role)
+    .findOne(tenantQuery(organizationId, { _id: target.roleId }))
+    .session(session);
+  if (!actor || actor.membership.status !== 'active' || !targetRole)
+    throw denied();
+  const grant = grantsFor(actor.role)['members.invite_and_deactivate'];
+  if (!grant || actor.role.rank <= targetRole.rank) throw denied();
+  if (
+    grant === 'S' &&
+    !(await managesMember(
+      organizationId,
+      actor.membership._id,
+      target,
+      session,
+    ))
+  )
+    throw new NotFoundError();
+  if (grant !== 'Y' && grant !== 'S') throw denied();
+  const claimed = await guardedDb(Membership).updateOne(
+    tenantQuery(
+      organizationId,
+      { _id: actor.membership._id, status: 'active', roleId: actor.role._id },
+      {},
+      false,
+    ),
+    { $inc: { authorityVersion: 1 } },
+    { session },
+  );
+  if (claimed.modifiedCount !== 1) throw denied();
+  return actor;
+}
+
+async function checkInvitationWriteScope(
+  organizationId: Id,
+  actorId: Id,
+  invitation: { roleId: Id; departmentId?: Id | null; teamId?: Id | null },
+  session: Tx,
+) {
+  const actor = await memberByUser(organizationId, actorId, session);
+  const invitedRole = await guardedDb(Role)
+    .findOne(tenantQuery(organizationId, { _id: invitation.roleId }))
+    .session(session);
+  if (!actor || actor.membership.status !== 'active' || !invitedRole)
+    throw new NotFoundError();
+  const grant = grantsFor(actor.role)['members.invite_and_deactivate'];
+  if ((grant !== 'Y' && grant !== 'S') || actor.role.rank <= invitedRole.rank)
+    throw new NotFoundError();
+  if (grant === 'S') {
+    const assignment = await resolveInvitationAssignment(
+      organizationId,
+      invitation.departmentId ?? undefined,
+      invitation.teamId ?? undefined,
+      session,
+    );
+    if (
+      !(
+        assignment.departmentId &&
+        (await managesDepartment(
+          organizationId,
+          actor.membership._id,
+          assignment.departmentId,
+          session,
+        ))
+      ) &&
+      !(
+        assignment.teamId &&
+        (await leadsTeam(
+          organizationId,
+          actor.membership._id,
+          assignment.teamId,
+          session,
+        ))
+      )
+    )
+      throw new NotFoundError();
+  }
+  const claimed = await guardedDb(Membership).updateOne(
+    tenantQuery(
+      organizationId,
+      { _id: actor.membership._id, status: 'active', roleId: actor.role._id },
+      {},
+      false,
+    ),
+    { $inc: { authorityVersion: 1 } },
+    { session },
+  );
+  if (claimed.modifiedCount !== 1) throw new NotFoundError();
+}
+
+export async function resolveInvitationAssignment(
+  organizationId: Id,
+  departmentId?: Id,
+  teamId?: Id,
+  session?: Tx,
+) {
+  await connectToDatabase();
+  const department = departmentId
+    ? await guardedDb(Department)
+        .findOne(tenantQuery(organizationId, { _id: departmentId }))
+        .session(session ?? null)
+    : null;
+  const team = teamId
+    ? await guardedDb(Team)
+        .findOne(tenantQuery(organizationId, { _id: teamId }))
+        .session(session ?? null)
+    : null;
+  if (
+    (departmentId && !department) ||
+    (teamId && !team) ||
+    (team && department && !team.departmentId.equals(department._id))
+  )
+    throw new NotFoundError();
+  return {
+    departmentId: department?._id ?? team?.departmentId ?? null,
+    teamId: team?._id ?? null,
+  };
+}
 
 async function audit(
   session: Tx,
@@ -107,19 +243,28 @@ export async function invitationDeliverySuccess(
     { $set: { deliveryStatus: 'sent', lastDeliveryAttemptAt: new Date() } },
   );
 }
-export async function listMembers(organizationId: Id, cursor?: Id, limit = 50) {
+export async function listMembers(
+  organizationId: Id,
+  cursor?: Id,
+  limit = 50,
+  scopeFilter: Record<string, unknown> = {},
+  memberScope?: MemberScope,
+) {
   await connectToDatabase();
-  const rows = await guardedDb(Membership)
-    .find(
-      tenantQuery(
-        organizationId,
-        { status: 'active' },
-        cursor ? { _id: { $gt: cursor } } : {},
-        false,
-      ),
-    )
-    .sort({ _id: 1 })
-    .limit(limit + 1);
+  if (memberScope) await assertScopedMemberCap(organizationId, memberScope);
+  const rows = memberScope
+    ? await listScopedMemberPage(organizationId, memberScope, cursor, limit + 1)
+    : await guardedDb(Membership)
+        .find(
+          tenantQuery(
+            organizationId,
+            { status: 'active' },
+            { $and: [scopeFilter, cursor ? { _id: { $gt: cursor } } : {}] },
+            false,
+          ),
+        )
+        .sort({ _id: 1 })
+        .limit(limit + 1);
   const page = rows.slice(0, limit);
   const users = await guardedDb(User).find({
     _id: { $in: page.map((item) => item.userId) },
@@ -137,6 +282,92 @@ export async function listMembers(organizationId: Id, cursor?: Id, limit = 50) {
     roles,
     nextCursor: rows.length > limit ? String(page.at(-1)!._id) : null,
   };
+}
+
+async function listScopedMemberPage(
+  organizationId: Id,
+  scope: MemberScope,
+  cursor: Id | undefined,
+  pageSize: number,
+) {
+  const teamsByDepartment = new Map<
+    string,
+    { departmentId: Id; memberIds: Map<string, Id> }
+  >();
+  for (const team of scope.teams) {
+    const key = String(team.departmentId);
+    const group = teamsByDepartment.get(key) ?? {
+      departmentId: team.departmentId,
+      memberIds: new Map<string, Id>(),
+    };
+    for (const memberId of team.memberIds)
+      group.memberIds.set(String(memberId), memberId);
+    teamsByDepartment.set(key, group);
+  }
+  const branches = await Promise.all([
+    ...scope.departmentIds.map((departmentId) =>
+      guardedDb(Membership)
+        .find(
+          tenantQuery(
+            organizationId,
+            { departmentId, status: 'active' },
+            cursor ? { _id: { $gt: cursor } } : {},
+            false,
+          ),
+        )
+        .sort({ _id: 1 })
+        .limit(pageSize),
+    ),
+    ...[...teamsByDepartment.values()].map(async (group) => {
+      const ids = [...group.memberIds.values()]
+        .filter(
+          (memberId) =>
+            !cursor || memberId.toHexString() > cursor.toHexString(),
+        )
+        .sort((left, right) =>
+          left.toHexString().localeCompare(right.toHexString()),
+        );
+      const found: Awaited<ReturnType<typeof teamMemberBatch>> = [];
+      for (
+        let offset = 0;
+        offset < ids.length && found.length < pageSize;
+        offset += pageSize
+      ) {
+        const batch = await teamMemberBatch(
+          organizationId,
+          group.departmentId,
+          ids.slice(offset, offset + pageSize),
+          pageSize - found.length,
+        );
+        found.push(...batch);
+      }
+      return found;
+    }),
+  ]);
+  const unique = new Map(branches.flat().map((row) => [String(row._id), row]));
+  return [...unique.values()]
+    .sort((left, right) => String(left._id).localeCompare(String(right._id)))
+    .slice(0, pageSize);
+}
+
+function teamMemberBatch(
+  organizationId: Id,
+  departmentId: Id,
+  ids: Id[],
+  limit: number,
+) {
+  return guardedDb(Membership)
+    .find(
+      tenantQuery(
+        organizationId,
+        { departmentId, status: 'active' },
+        { _id: { $in: ids } },
+        false,
+      ),
+    )
+    .sort({ _id: 1 })
+    .limit(limit)
+    .exec();
 }
 export async function memberById(organizationId: Id, memberId: Id) {
   await connectToDatabase();
@@ -189,6 +420,7 @@ export async function listInvitations(
   organizationId: Id,
   cursor?: Id,
   limit = 50,
+  scopeFilter: Record<string, unknown> = {},
 ) {
   await connectToDatabase();
   const rows = await guardedDb(Invitation)
@@ -196,7 +428,7 @@ export async function listInvitations(
       tenantQuery(
         organizationId,
         {},
-        cursor ? { _id: { $gt: cursor } } : {},
+        { $and: [scopeFilter, cursor ? { _id: { $gt: cursor } } : {}] },
         false,
       ),
     )
@@ -232,6 +464,79 @@ export async function createInvitation(input: {
   try {
     return await mongoose.connection.transaction(async (session) => {
       const now = new Date();
+      const inviter = await memberByUser(
+        input.organizationId,
+        input.inviterId,
+        session,
+      );
+      const role = await guardedDb(Role)
+        .findOne(tenantQuery(input.organizationId, { _id: input.roleId }))
+        .session(session);
+      if (
+        !inviter ||
+        inviter.membership.status !== 'active' ||
+        !role ||
+        role.builtInKey === 'Owner'
+      )
+        throw new NotFoundError();
+      const grant = grantsFor(inviter.role)['members.invite_and_deactivate'];
+      if ((grant !== 'Y' && grant !== 'S') || inviter.role.rank <= role.rank)
+        throw new NotFoundError();
+      assertRoleGrant(
+        {
+          organizationId: input.organizationId,
+          userId: input.inviterId,
+          membership: inviter.membership,
+          role: inviter.role,
+        },
+        role.rank,
+        grantsFor(role),
+      );
+      const assignment = await resolveInvitationAssignment(
+        input.organizationId,
+        input.departmentId,
+        input.teamId,
+        session,
+      );
+      if (
+        grant === 'S' &&
+        !(
+          assignment.teamId &&
+          (await leadsTeam(
+            input.organizationId,
+            inviter.membership._id,
+            assignment.teamId,
+            session,
+          ))
+        ) &&
+        !(
+          assignment.departmentId &&
+          (await managesDepartment(
+            input.organizationId,
+            inviter.membership._id,
+            assignment.departmentId,
+            session,
+          ))
+        )
+      )
+        throw new NotFoundError();
+      if (grant === 'S' && !assignment.departmentId && !assignment.teamId)
+        throw new NotFoundError();
+      const claimed = await guardedDb(Membership).updateOne(
+        tenantQuery(
+          input.organizationId,
+          {
+            _id: inviter.membership._id,
+            status: 'active',
+            roleId: inviter.role._id,
+          },
+          {},
+          false,
+        ),
+        { $inc: { authorityVersion: 1 } },
+        { session },
+      );
+      if (claimed.modifiedCount !== 1) throw new NotFoundError();
       const stale = await guardedDb(Invitation)
         .findOne(
           tenantQuery(
@@ -333,6 +638,13 @@ export async function changeInvitationState(
       { session, returnDocument: 'after' },
     );
     if (!changed) return false;
+    if (state === 'revoked')
+      await checkInvitationWriteScope(
+        organizationId,
+        actorId,
+        changed,
+        session,
+      );
     await guardedDb(LookupRoute).updateOne(
       { kind: 'invitation', tokenPrefix: changed.tokenPrefix, state: 'active' },
       { $set: { state: 'inactive' } },
@@ -373,6 +685,7 @@ export async function resendInvitation(
       )
       .session(session);
     if (!row || row.expiresAt <= now) return null;
+    await checkInvitationWriteScope(organizationId, actorId, row, session);
     if (row.lastSentAt && now.getTime() - row.lastSentAt.getTime() < 60000)
       throw new AppError(429, 'INVITATION_COOLDOWN', 'Too many requests');
     if (row.resendDay === day && row.resendCount >= 5)
@@ -500,9 +813,53 @@ export async function acceptInvitation(input: {
     } catch {
       return false;
     }
-    const grant =
-      grantsFor(inviter.role)['members.invite_and_deactivate'] === 'Y';
-    if (!grant || invitation.departmentId || invitation.teamId) return false;
+    const grant = grantsFor(inviter.role)['members.invite_and_deactivate'];
+    if (grant !== 'Y' && grant !== 'S') return false;
+    const department = invitation.departmentId
+      ? await guardedDb(Department)
+          .findOne(
+            tenantQuery(input.organizationId, { _id: invitation.departmentId }),
+          )
+          .session(session)
+      : null;
+    const team = invitation.teamId
+      ? await guardedDb(Team)
+          .findOne(
+            tenantQuery(input.organizationId, { _id: invitation.teamId }),
+          )
+          .session(session)
+      : null;
+    if (
+      (invitation.departmentId && !department) ||
+      (invitation.teamId && !team) ||
+      (team && (!department || !team.departmentId.equals(department._id)))
+    )
+      return false;
+    if (
+      grant === 'S' &&
+      !(
+        team &&
+        (await leadsTeam(
+          input.organizationId,
+          inviter.membership._id,
+          team._id,
+          session,
+        ))
+      ) &&
+      !(
+        department &&
+        (await managesDepartment(
+          input.organizationId,
+          inviter.membership._id,
+          department._id,
+          session,
+        ))
+      )
+    )
+      return false;
+    if (grant === 'S' && !department && !team) return false;
+    if (team && team.memberIds.length >= scopeCaps.membersPerTeam)
+      throw new AppError(409, 'TEAM_MEMBER_LIMIT', 'Team member limit reached');
     try {
       assertRoleGrant(
         {
@@ -549,7 +906,7 @@ export async function acceptInvitation(input: {
       { session },
     );
     if (changed.modifiedCount !== 1) return false;
-    await Membership.create(
+    const [created] = await Membership.create(
       [
         {
           organizationId: input.organizationId,
@@ -558,10 +915,23 @@ export async function acceptInvitation(input: {
           status: 'active',
           joinedAt: now,
           isOwner: false,
+          departmentId: department?._id ?? null,
         },
       ],
       { session },
     );
+    if (team && created) {
+      const added = await guardedDb(Team).updateOne(
+        tenantQuery(
+          input.organizationId,
+          { _id: team._id },
+          { memberIds: { $ne: created._id } },
+        ),
+        { $addToSet: { memberIds: created._id } },
+        { session },
+      );
+      if (added.modifiedCount !== 1) throw denied();
+    }
     await guardedDb(LookupRoute).updateOne(
       {
         kind: 'invitation',
@@ -607,6 +977,7 @@ export async function setMemberState(
     if (!member) throw new NotFoundError();
     if (member.isOwner || String(member.userId) === String(actorId))
       throw denied();
+    await checkMemberWriteScope(organizationId, actorId, member, session);
     if (member.status === status) return member;
     const changed = await guardedDb(Membership).updateOne(
       tenantQuery(
@@ -619,12 +990,20 @@ export async function setMemberState(
       { session },
     );
     if (changed.modifiedCount !== 1) throw denied();
-    if (status === 'deactivated')
+    if (status === 'deactivated') {
+      await clearAssignments(
+        organizationId,
+        actorId,
+        memberId,
+        session,
+        requestId,
+      );
       await guardedDb(Session).updateMany(
         { userId: member.userId, activeOrganizationId: organizationId },
         { $set: { activeOrganizationId: null } },
         { session },
       );
+    }
     await AuthNotification.create(
       [
         {
@@ -671,6 +1050,22 @@ export async function changeMemberRole(
       String(member.userId) === String(actorId)
     )
       throw denied();
+    const actor = await checkMemberWriteScope(
+      organizationId,
+      actorId,
+      member,
+      session,
+    );
+    assertRoleGrant(
+      {
+        organizationId,
+        userId: actorId,
+        membership: actor.membership,
+        role: actor.role,
+      },
+      role.rank,
+      grantsFor(role),
+    );
     const changed = await guardedDb(Membership).updateOne(
       tenantQuery(
         organizationId,
@@ -724,10 +1119,17 @@ export async function leaveOrganization(
         {},
         false,
       ),
-      { $set: { status: 'deactivated' } },
+      { $set: { status: 'deactivated' }, $inc: { authorityVersion: 1 } },
       { session },
     );
     if (changed.modifiedCount !== 1) throw denied();
+    await clearAssignments(
+      organizationId,
+      userId,
+      member._id,
+      session,
+      requestId,
+    );
     await guardedDb(Session).updateMany(
       { userId, activeOrganizationId: organizationId },
       { $set: { activeOrganizationId: null } },

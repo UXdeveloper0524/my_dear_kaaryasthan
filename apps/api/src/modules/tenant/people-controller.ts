@@ -46,6 +46,23 @@ export async function getMember(_request: Request, response: Response) {
     member: await service.member(context(response), params(response).memberId!),
   });
 }
+export async function listScopedMembers(_request: Request, response: Response) {
+  const ctx = context(response),
+    cursor = query(response).cursor;
+  const result = await service.scopedMembers(
+    ctx,
+    cursor
+      ? decodeCursor(cursor, 'members-scoped', ctx.organizationId)
+      : undefined,
+    query(response).limit,
+  );
+  send(response, {
+    ...result,
+    nextCursor: result.nextCursor
+      ? encodeCursor(result.nextCursor, 'members-scoped', ctx.organizationId)
+      : null,
+  });
+}
 export async function changeRole(request: Request, response: Response) {
   send(
     response,
