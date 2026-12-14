@@ -99,7 +99,7 @@ async function loggedIn(email = 'tenant@example.com') {
   expect(registration.status, JSON.stringify(registration.body)).toBe(202);
   const token = new URL(
     messages[messageIndex]!.text.split(' ').at(-1) ?? '',
-  ).searchParams.get('token');
+  ).hash.replace('#token=', '');
   const verification = await agent
     .post('/api/v1/auth/verify-email')
     .set('X-CSRF-Token', csrf)

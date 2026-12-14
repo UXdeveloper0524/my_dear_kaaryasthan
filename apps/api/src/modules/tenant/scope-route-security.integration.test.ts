@@ -40,8 +40,9 @@ async function account(email: string) {
         .send({ email, displayName: email.split('@')[0], password })
     ).status,
   ).toBe(202);
-  const token = new URL(messages[at]!.text.split(' ').at(-1)!).searchParams.get(
-    'token',
+  const token = new URL(messages[at]!.text.split(' ').at(-1)!).hash.replace(
+    '#token=',
+    '',
   );
   expect(
     (

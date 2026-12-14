@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import type { Request, Response } from 'express';
+import { clientIp } from '../../lib/client-ip.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import { limitUser } from '../../middleware/auth-rate-limit.js';
 import { tenantContext } from './people-service.js';
@@ -16,11 +17,7 @@ const send = (response: Response, data: unknown, status = 200) =>
 const requestId = (response: Response) =>
   String(response.locals.requestId ?? 'unknown');
 async function limited(request: Request, response: Response, key: string) {
-  await limitUser(
-    String(context(response).userId),
-    key,
-    request.ip ?? 'unknown',
-  );
+  await limitUser(String(context(response).userId), key, clientIp(request));
 }
 const viewDepartment = (row: Awaited<ReturnType<typeof repo.department>>) => ({
   id: String(row._id),

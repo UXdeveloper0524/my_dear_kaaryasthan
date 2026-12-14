@@ -16,7 +16,9 @@ export class DevelopmentOutbox implements Mailer {
     const env = readEnv();
     if (env.NODE_ENV !== 'development' || !env.AUTH_DEV_OUTBOX)
       throw new Error('Development outbox is disabled');
-    const folder = resolve(process.cwd(), '.dev-outbox');
+    const folder = env.AUTH_DEV_OUTBOX_DIR
+      ? resolve(env.AUTH_DEV_OUTBOX_DIR)
+      : resolve(process.cwd(), '.dev-outbox');
     await mkdir(folder, { recursive: true, mode: 0o700 });
     await writeFile(
       resolve(folder, `${Date.now()}-${randomUUID()}.json`),

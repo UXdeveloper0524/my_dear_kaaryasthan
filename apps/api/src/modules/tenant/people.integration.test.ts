@@ -1288,9 +1288,9 @@ async function account(email: string) {
         .send({ email, password, displayName: email.split('@')[0] })
     ).status,
   ).toBe(202);
-  const token = new URL(
-    messages[start]!.text.split(' ').at(-1)!,
-  ).searchParams.get('token');
+  const token = new URLSearchParams(
+    new URL(messages[start]!.text.split(' ').at(-1)!).hash.slice(1),
+  ).get('token');
   expect(
     (
       await agent

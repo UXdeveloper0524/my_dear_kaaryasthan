@@ -82,9 +82,10 @@ async function registered() {
     .send({ email, password, displayName: 'Alice' });
   expect(registeredResponse.status).toBe(202);
   expect(messages).toHaveLength(1);
-  const token = new URL(
-    messages[0]!.text.split(' ').at(-1) ?? '',
-  ).searchParams.get('token');
+  const verificationUrl = new URL(messages[0]!.text.split(' ').at(-1) ?? '');
+  expect(verificationUrl.pathname).toBe('/verify-email');
+  expect(verificationUrl.search).toBe('');
+  const token = new URLSearchParams(verificationUrl.hash.slice(1)).get('token');
   expect(token).toBeTruthy();
   const verified = await client.agent
     .post('/api/v1/auth/verify-email')
@@ -141,17 +142,17 @@ describe('Phase 3a auth', () => {
       .post('/api/v1/auth/register')
       .set('X-CSRF-Token', client.csrf)
       .send({ email, password, displayName: 'Alice' });
-    const first = new URL(
-      messages[0]!.text.split(' ').at(-1)!,
-    ).searchParams.get('token');
+    const firstUrl = new URL(messages[0]!.text.split(' ').at(-1)!);
+    expect(firstUrl.search).toBe('');
+    const first = new URLSearchParams(firstUrl.hash.slice(1)).get('token');
     const resent = await client.agent
       .post('/api/v1/auth/verify-email/resend')
       .set('X-CSRF-Token', client.csrf)
       .send({ email });
     expect(resent.status).toBe(202);
-    const second = new URL(
-      messages[1]!.text.split(' ').at(-1)!,
-    ).searchParams.get('token');
+    const secondUrl = new URL(messages[1]!.text.split(' ').at(-1)!);
+    expect(secondUrl.search).toBe('');
+    const second = new URLSearchParams(secondUrl.hash.slice(1)).get('token');
     expect(
       (
         await client.agent
@@ -311,9 +312,9 @@ describe('Phase 3a auth', () => {
       .post('/api/v1/auth/register')
       .set('X-CSRF-Token', second.csrf)
       .send({ email: otherEmail, password, displayName: 'Bob' });
-    const token = new URL(
-      messages.at(-1)!.text.split(' ').at(-1)!,
-    ).searchParams.get('token');
+    const token = new URLSearchParams(
+      new URL(messages.at(-1)!.text.split(' ').at(-1)!).hash.slice(1),
+    ).get('token');
     await second.agent
       .post('/api/v1/auth/verify-email')
       .set('X-CSRF-Token', second.csrf)

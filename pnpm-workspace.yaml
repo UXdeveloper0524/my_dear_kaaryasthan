@@ -5,6 +5,8 @@ overrides:
   'cross-spawn@7': 7.1.2
   'minimatch@11': 11.0.10
 allowBuilds:
+  '@parcel/watcher': false
+  '@swc/core': true
   esbuild: true
   mongodb-memory-server: false
 minimumReleaseAgeExclude:
@@ -12,3 +14,8 @@ minimumReleaseAgeExclude:
   - '@vercel/oidc@5.0.0'
   - mongodb-memory-server-core@12.0.0
   - mongodb-memory-server@12.0.0
+  - '@eloqnt/extractor@0.1.2'
+  - '@eloqnt/icu-minify@4.16.1'
+  - '@eloqnt/swc-plugin-extractor@4.15.3'
+  - next-intl@4.17.1
+  - use-intl@4.16.1

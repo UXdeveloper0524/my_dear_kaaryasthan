@@ -83,6 +83,15 @@ export const envSchema = z
     MAIL_API_KEY: z.preprocess(optionalNonEmpty, z.string().optional()),
     MAIL_FROM: z.preprocess(optionalNonEmpty, z.email().optional()),
     WEB_PUBLIC_URL: z.preprocess(optionalNonEmpty, z.url().optional()),
+    WEB_PROXY_SECRET: z.preprocess(
+      optionalNonEmpty,
+      z.string().min(32).optional(),
+    ),
+    AUTH_E2E_MEMORY_RATE_STORE: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
+    AUTH_DEV_OUTBOX_DIR: z.preprocess(optionalNonEmpty, z.string().optional()),
   })
   .superRefine((env, context) => {
     if (env.WEB_ORIGIN) {
@@ -115,6 +124,7 @@ export const envSchema = z
         'KEY_MASTER_V1',
         'MAIL_FROM',
         'WEB_PUBLIC_URL',
+        'WEB_PROXY_SECRET',
         'MAIL_API_KEY',
       ] as const) {
         if (!env[name]) {
@@ -136,6 +146,17 @@ export const envSchema = z
         code: 'custom',
         path: ['AUTH_DEV_OUTBOX'],
         message: 'Development only',
+      });
+    if (
+      env.AUTH_E2E_MEMORY_RATE_STORE &&
+      (env.NODE_ENV !== 'development' ||
+        !!process.env.VERCEL ||
+        !!env.VERCEL_ENV)
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['AUTH_E2E_MEMORY_RATE_STORE'],
+        message: 'Local development only',
       });
     if (env.NODE_ENV === 'production' && env.MAIL_PROVIDER !== 'resend')
       context.addIssue({

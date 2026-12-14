@@ -20,12 +20,15 @@ All routes below begin `/api/v1/auth`, return `Cache-Control: private, no-store`
 | POST /register              | `{email,password,displayName}` | 202 `{accepted:true}` for new or existing email; existing email receives an account notice                                                                               |
 | POST /verify-email/resend   | `{email}`                      | 202 `{accepted:true}`                                                                                                                                                    |
 | POST /verify-email          | `{token}`                      | 200 `{verified:true}`; token expires after 24 hours and only newest token works                                                                                          |
+
 | POST /login                 | `{email,password}`             | 200 `{user,session}` and access/refresh cookies, or `{mfaRequired:true,challengeToken}` with no session; unverified correct credentials receive 403 `EMAIL_NOT_VERIFIED` |
 | POST /refresh               | Refresh cookie                 | 200 `{user,session}` and rotated cookies; used token within 10 seconds returns 409 `REFRESH_RETRY`, later reuse revokes the family                                       |
 | POST /logout                | Cookies                        | 200 `{loggedOut:true}` and cleared cookies                                                                                                                               |
 | GET /me                     | Access cookie                  | 200 `{user,session}`                                                                                                                                                     |
 | GET /sessions               | Access cookie                  | 200 `{sessions:[...]}` up to 100 active devices                                                                                                                          |
 | DELETE /sessions/:sessionId | Access cookie                  | 200 `{revoked:true}` for an owned session                                                                                                                                |
+
+Verification emails link to `/verify-email#token=...`; the browser removes the fragment before POSTing the token. Reset emails use `/reset-password#token=...` and invitations use `/invitations/accept#token=...`. The web route for each link must exist before sending the email in that environment.
 
 The auth limiter defaults to 30 requests per IP and 5 per email/IP pair per 10 minutes. It fails closed with 503 `AUTH_RATE_UNAVAILABLE` if Redis cannot enforce it. Excess requests return 429 `AUTH_RATE_LIMITED` with `Retry-After`. Email and IP keys are HMACs. Missing or mismatched CSRF tokens return 403 `CSRF_INVALID`. Login with an unknown email or wrong password returns the same 401 `INVALID_CREDENTIALS`. Phase 3b reset tokens expire after one hour and new issuance invalidates older reset tokens.
 

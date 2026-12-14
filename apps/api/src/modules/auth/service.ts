@@ -198,7 +198,7 @@ async function issueEmailToken(
     '/verify-email',
     readEnv().WEB_PUBLIC_URL ?? readEnv().WEB_ORIGIN.split(',')[0],
   );
-  url.searchParams.set('token', raw);
+  url.hash = 'token=' + encodeURIComponent(raw);
   await getMailer().send({
     to: email,
     subject: 'Verify your Kaaryasthan email',

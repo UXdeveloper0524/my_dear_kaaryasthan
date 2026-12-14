@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { clientIp } from '../../lib/client-ip.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import * as service from './people-service.js';
 
@@ -21,7 +22,7 @@ function send(response: Response, data: unknown, status = 200) {
   response.status(status).json({ data, meta: null, error: null });
 }
 function ip(request: Request) {
-  return request.ip ?? 'unknown';
+  return clientIp(request);
 }
 
 export async function listMembers(_request: Request, response: Response) {
