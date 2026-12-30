@@ -268,6 +268,24 @@ export async function writeTenantAudit(
     occurredAt: new Date(),
   });
 }
+export async function writeTenantDeniedAudit(
+  organizationId: mongoose.Types.ObjectId,
+  actorId: mongoose.Types.ObjectId,
+  event: string,
+  subjectId: mongoose.Types.ObjectId,
+  requestId: string,
+) {
+  await connectToDatabase();
+  await TenantAudit.create({
+    organizationId,
+    actorId,
+    event,
+    subjectId,
+    outcome: 'denied',
+    requestId,
+    occurredAt: new Date(),
+  });
+}
 export async function roleById(
   organizationId: mongoose.Types.ObjectId,
   roleId: mongoose.Types.ObjectId,
@@ -476,7 +494,12 @@ export function tenantRepository<T extends object>(
   };
 }
 
-const tenantLookupCollections = new Set(['memberships', 'roles', 'auditLogs']);
+const tenantLookupCollections = new Set([
+  'memberships',
+  'roles',
+  'auditLogs',
+  'teams',
+]);
 function constrainedPipeline(
   pipeline: PipelineStage[],
   organizationId: mongoose.Types.ObjectId,

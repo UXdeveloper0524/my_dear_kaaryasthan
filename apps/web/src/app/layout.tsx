@@ -1,5 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { NextIntlClientProvider } from 'next-intl';
+import { getLocale, getMessages } from 'next-intl/server';
+import { headers } from 'next/headers';
+import { Providers } from '@/components/providers';
 
 export const metadata: Metadata = {
   title: 'MyDear Kaaryasthan | Work handled.',
@@ -20,12 +24,17 @@ export const viewport: Viewport = {
   themeColor: '#123C4A',
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const nonce = (await headers()).get('x-nonce') ?? '';
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang={await getLocale()} suppressHydrationWarning>
+      <body>
+        <NextIntlClientProvider messages={await getMessages()}>
+          <Providers nonce={nonce}>{children}</Providers>
+        </NextIntlClientProvider>
+      </body>
     </html>
   );
 }

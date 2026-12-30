@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import type { Request, Response } from 'express';
+import { clientIp } from '../../lib/client-ip.js';
 import { readEnv } from '../../config/env.js';
 import { ForbiddenError, NotFoundError } from '../../errors/app-error.js';
 import { limitUser } from '../../middleware/auth-rate-limit.js';
@@ -91,11 +92,7 @@ function roleView(role: TenantContext['role'] & { name: string }) {
 export async function createOrganization(request: Request, response: Response) {
   const { user } = auth(response);
   if (!user.verifiedAt) throw new ForbiddenError();
-  await limitUser(
-    String(user._id),
-    'organization-create',
-    request.ip ?? 'unknown',
-  );
+  await limitUser(String(user._id), 'organization-create', clientIp(request));
   const { organization } = await repo.createOrganizationRecords(
     user._id,
     request.body,
@@ -169,11 +166,7 @@ export async function updateOrganization(request: Request, response: Response) {
 }
 export async function switchOrganization(request: Request, response: Response) {
   const { user, session } = auth(response);
-  await limitUser(
-    String(user._id),
-    'organization-switch',
-    request.ip ?? 'unknown',
-  );
+  await limitUser(String(user._id), 'organization-switch', clientIp(request));
   const orgId = oid(request.body.organizationId);
   const org = await repo.switchActiveOrganization(
     session._id,
@@ -216,6 +209,7 @@ export async function getRole(_request: Request, response: Response) {
   const { roleId } = response.locals.params as { roleId: string };
   const role = await repo.roleById(ctx.organizationId, oid(roleId));
   await authorize(ctx, 'roles.view', {
+    _id: role._id,
     organizationId: role.organizationId,
     visible: true,
   });

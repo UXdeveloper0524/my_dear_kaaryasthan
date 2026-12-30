@@ -1,5 +1,6 @@
 import { authOperations } from './auth-operations-repository.js';
 import type { Request, Response } from 'express';
+import { clientIp } from '../../lib/client-ip.js';
 import {
   accessName,
   clearAuthCookies,
@@ -14,7 +15,7 @@ import * as phase3b from './phase3b.js';
 import { waitUntil } from '@vercel/functions';
 
 function ip(request: Request) {
-  return request.ip ?? 'unknown';
+  return clientIp(request);
 }
 function id(response: Response) {
   return String(response.locals.requestId ?? 'unknown');

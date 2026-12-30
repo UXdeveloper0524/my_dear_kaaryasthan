@@ -34,6 +34,8 @@ describe('tenant boundaries', () => {
             'modules/auth/auth-operations-repository.ts',
             'modules/tenant/repository.ts',
             'modules/tenant/people-repository.ts',
+            'modules/tenant/scope-repository.ts',
+            'modules/tenant/structure-repository.ts',
             'lib/guarded-db.test.ts',
           ].includes(name),
           name,
@@ -79,6 +81,8 @@ describe('tenant boundaries', () => {
     const allowedModelImports = new Set([
       'src/modules/tenant/repository.ts',
       'src/modules/tenant/people-repository.ts',
+      'src/modules/tenant/scope-repository.ts',
+      'src/modules/tenant/structure-repository.ts',
       'src/modules/auth/auth-operations-repository.ts',
       'src/modules/tenant/system-repository.ts',
       'src/middleware/auth-session.ts',

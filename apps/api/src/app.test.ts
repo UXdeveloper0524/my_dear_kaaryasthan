@@ -1,7 +1,9 @@
+import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { pingDatabase } from './lib/db.js';
 import app from './app.js';
+import { logger } from './lib/logger.js';
 
 vi.mock('./lib/db.js', () => ({ pingDatabase: vi.fn() }));
 vi.mock('./middleware/rate-limit.js', () => ({
@@ -135,5 +137,60 @@ describe('GET /api/v1/ready', () => {
       meta: null,
       error: { code: 'DATABASE_UNAVAILABLE', message: 'Database unavailable' },
     });
+  });
+});
+
+describe('signed web proxy gate', () => {
+  const secret = 's'.repeat(32);
+  beforeAll(() => {
+    vi.stubEnv('REQUIRE_PROXY_SIGNATURE', 'true');
+    vi.stubEnv('WEB_PROXY_SECRET', secret);
+  });
+
+  it('accepts a valid signed web request', async () => {
+    const ip = '203.0.113.25';
+    const time = String(Date.now());
+    const signature = createHmac('sha256', secret)
+      .update(`${ip}\n${time}`)
+      .digest('hex');
+    const response = await request(app)
+      .get('/api/v1/auth/me')
+      .set('x-kaaryasthan-proxy-ip', ip)
+      .set('x-kaaryasthan-proxy-time', time)
+      .set('x-kaaryasthan-proxy-signature', signature);
+    expect(response.status).toBe(503);
+    expect(response.body.error.code).toBe('AUTH_RATE_UNAVAILABLE');
+    expect(response.body.error.code).not.toBe('PROXY_SIGNATURE_REQUIRED');
+  });
+
+  it('rejects missing and expired signatures with an audit-safe log', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const missing = await request(app).get('/api/v1/auth/me');
+    expect(missing.status).toBe(403);
+    expect(missing.body.error.code).toBe('PROXY_SIGNATURE_REQUIRED');
+    const tenant = await request(app).get('/api/v1/organizations/current');
+    expect(tenant.status).toBe(403);
+    expect(tenant.body.error.code).toBe('PROXY_SIGNATURE_REQUIRED');
+    const expired = await request(app)
+      .get('/api/v1/auth/me')
+      .set('x-kaaryasthan-proxy-ip', '203.0.113.25')
+      .set('x-kaaryasthan-proxy-time', String(Date.now() - 60_000))
+      .set('x-kaaryasthan-proxy-signature', '0'.repeat(64));
+    expect(expired.status).toBe(403);
+    expect(expired.body.error.code).toBe('PROXY_SIGNATURE_REQUIRED');
+    expect(warn).toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('203.0.113.25');
+    warn.mockRestore();
+  });
+
+  it('ignores spoofed forwarding and keeps health and readiness public', async () => {
+    const spoofed = await request(app)
+      .get('/api/v1/auth/me')
+      .set('X-Forwarded-For', '203.0.113.25');
+    expect(spoofed.status).toBe(403);
+    expect(spoofed.body.error.code).toBe('PROXY_SIGNATURE_REQUIRED');
+    expect((await request(app).get('/api/v1/health')).status).toBe(200);
+    vi.mocked(pingDatabase).mockResolvedValueOnce();
+    expect((await request(app).get('/api/v1/ready')).status).toBe(200);
   });
 });

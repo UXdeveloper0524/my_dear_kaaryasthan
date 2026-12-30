@@ -12,6 +12,9 @@ import {
   Role,
   Invitation,
   OwnershipTransfer,
+  Department,
+  Team,
+  Leave,
 } from '../modules/tenant/models.js';
 import { Session, User } from '../modules/auth/models.js';
 
@@ -33,6 +36,9 @@ type Context = {
   foreignMember: string;
   foreignInvitation: string;
   foreignTransfer: string;
+  foreignDepartment: string;
+  foreignTeam: string;
+  foreignLeave: string;
   foreignToken: string;
 };
 type Fixture = (ctx: Context) => {
@@ -118,6 +124,9 @@ const fixtures: Record<string, Fixture> = {
     foreignPath: `/api/v1/roles/${ctx.foreignRole}`,
   }),
   'GET /api/v1/memberships': () => ({ path: '/api/v1/memberships' }),
+  'GET /api/v1/memberships/scoped': () => ({
+    path: '/api/v1/memberships/scoped',
+  }),
   'GET /api/v1/memberships/:memberId': (ctx) => ({
     path: `/api/v1/memberships/${ctx.foreignMember}`,
     foreignPath: `/api/v1/memberships/${ctx.foreignMember}`,
@@ -126,6 +135,11 @@ const fixtures: Record<string, Fixture> = {
     path: `/api/v1/memberships/${ctx.foreignMember}/role`,
     body: { roleId: ctx.ownRole },
     foreignPath: `/api/v1/memberships/${ctx.foreignMember}/role`,
+  }),
+  'PATCH /api/v1/memberships/:memberId/department': (ctx) => ({
+    path: `/api/v1/memberships/${ctx.foreignMember}/department`,
+    body: { departmentId: ctx.foreignDepartment },
+    foreignPath: `/api/v1/memberships/${ctx.foreignMember}/department`,
   }),
   'POST /api/v1/memberships/:memberId/deactivate': (ctx) => ({
     path: `/api/v1/memberships/${ctx.foreignMember}/deactivate`,
@@ -173,6 +187,75 @@ const fixtures: Record<string, Fixture> = {
     path: `/api/v1/ownership-transfers/${ctx.foreignTransfer}/decline`,
     foreignPath: `/api/v1/ownership-transfers/${ctx.foreignTransfer}/decline`,
   }),
+  'GET /api/v1/departments': () => ({ path: '/api/v1/departments' }),
+  'POST /api/v1/departments': () => ({
+    path: '/api/v1/departments',
+    body: { name: 'Matrix Department' },
+  }),
+  'GET /api/v1/departments/:departmentId': (ctx) => ({
+    path: `/api/v1/departments/${ctx.foreignDepartment}`,
+    foreignPath: `/api/v1/departments/${ctx.foreignDepartment}`,
+  }),
+  'PATCH /api/v1/departments/:departmentId': (ctx) => ({
+    path: `/api/v1/departments/${ctx.foreignDepartment}`,
+    body: { name: 'Updated' },
+    foreignPath: `/api/v1/departments/${ctx.foreignDepartment}`,
+  }),
+  'DELETE /api/v1/departments/:departmentId': (ctx) => ({
+    path: `/api/v1/departments/${ctx.foreignDepartment}`,
+    foreignPath: `/api/v1/departments/${ctx.foreignDepartment}`,
+  }),
+  'GET /api/v1/teams': () => ({ path: '/api/v1/teams' }),
+  'POST /api/v1/teams': (ctx) => ({
+    path: '/api/v1/teams',
+    body: { departmentId: ctx.foreignDepartment, name: 'Matrix Team' },
+    foreignBody: { departmentId: ctx.foreignDepartment, name: 'Matrix Team' },
+  }),
+  'GET /api/v1/teams/:teamId': (ctx) => ({
+    path: `/api/v1/teams/${ctx.foreignTeam}`,
+    foreignPath: `/api/v1/teams/${ctx.foreignTeam}`,
+  }),
+  'PATCH /api/v1/teams/:teamId': (ctx) => ({
+    path: `/api/v1/teams/${ctx.foreignTeam}`,
+    body: { name: 'Updated' },
+    foreignPath: `/api/v1/teams/${ctx.foreignTeam}`,
+  }),
+  'DELETE /api/v1/teams/:teamId': (ctx) => ({
+    path: `/api/v1/teams/${ctx.foreignTeam}`,
+    foreignPath: `/api/v1/teams/${ctx.foreignTeam}`,
+  }),
+  'POST /api/v1/teams/:teamId/members': (ctx) => ({
+    path: `/api/v1/teams/${ctx.foreignTeam}/members`,
+    body: { memberId: ctx.foreignMember },
+    foreignPath: `/api/v1/teams/${ctx.foreignTeam}/members`,
+  }),
+  'DELETE /api/v1/teams/:teamId/members/:memberId': (ctx) => ({
+    path: `/api/v1/teams/${ctx.foreignTeam}/members/${ctx.foreignMember}`,
+    foreignPath: `/api/v1/teams/${ctx.foreignTeam}/members/${ctx.foreignMember}`,
+  }),
+  'GET /api/v1/profiles/me': () => ({ path: '/api/v1/profiles/me' }),
+  'PATCH /api/v1/profiles/me': () => ({
+    path: '/api/v1/profiles/me',
+    body: { timezone: 'Asia/Kolkata' },
+  }),
+  'POST /api/v1/leave': () => ({
+    path: '/api/v1/leave',
+    body: { startDate: '2027-01-01', endDate: '2027-01-02' },
+  }),
+  'GET /api/v1/leave/mine': () => ({ path: '/api/v1/leave/mine' }),
+  'GET /api/v1/leave/pending': () => ({ path: '/api/v1/leave/pending' }),
+  'POST /api/v1/leave/:leaveId/approve': (ctx) => ({
+    path: `/api/v1/leave/${ctx.foreignLeave}/approve`,
+    foreignPath: `/api/v1/leave/${ctx.foreignLeave}/approve`,
+  }),
+  'POST /api/v1/leave/:leaveId/reject': (ctx) => ({
+    path: `/api/v1/leave/${ctx.foreignLeave}/reject`,
+    foreignPath: `/api/v1/leave/${ctx.foreignLeave}/reject`,
+  }),
+  'POST /api/v1/leave/:leaveId/cancel': (ctx) => ({
+    path: `/api/v1/leave/${ctx.foreignLeave}/cancel`,
+    foreignPath: `/api/v1/leave/${ctx.foreignLeave}/cancel`,
+  }),
 };
 function collect(layers: Layer[]): Layer['route'][] {
   return layers.flatMap((layer) => [
@@ -210,9 +293,10 @@ async function account(email: string) {
         .send({ email, displayName: email.split('@')[0], password })
     ).status,
   ).toBe(202);
-  const token = new URL(
-    messages[start]!.text.split(' ').at(-1)!,
-  ).searchParams.get('token');
+  const token = new URL(messages[start]!.text.split(' ').at(-1)!).hash.replace(
+    '#token=',
+    '',
+  );
   expect(
     (
       await agent
@@ -307,6 +391,40 @@ beforeAll(async () => {
       })
     )._id,
   );
+  const foreignDepartment = String(
+    (
+      await Department.create({
+        organizationId: foreignOrg,
+        name: 'Foreign',
+        nameCanonical: 'foreign',
+        deletedAt: null,
+      })
+    )._id,
+  );
+  const foreignTeam = String(
+    (
+      await Team.create({
+        organizationId: foreignOrg,
+        departmentId: foreignDepartment,
+        name: 'Foreign',
+        nameCanonical: 'foreign',
+        memberIds: [],
+        deletedAt: null,
+      })
+    )._id,
+  );
+  const foreignLeave = String(
+    (
+      await Leave.create({
+        organizationId: foreignOrg,
+        userId: new mongoose.Types.ObjectId(),
+        startDate: '2027-01-01',
+        endDate: '2027-01-02',
+        timezone: 'Asia/Kolkata',
+        status: 'pending',
+      })
+    )._id,
+  );
   const lowRole = await Role.create({
     organizationId: ownOrg,
     name: 'No access',
@@ -335,6 +453,9 @@ beforeAll(async () => {
     foreignMember,
     foreignInvitation,
     foreignTransfer,
+    foreignDepartment,
+    foreignTeam,
+    foreignLeave,
     foreignToken: 'invalid-foreign-token',
   };
 });

@@ -56,6 +56,25 @@ import {
   changeMemberRoleSchema,
   createOwnershipTransferSchema,
   confirmOwnershipTransferSchema,
+  createDepartmentSchema,
+  updateDepartmentSchema,
+  createTeamSchema,
+  updateTeamSchema,
+  addTeamMemberSchema,
+  changeMemberDepartmentSchema,
+  updateProfileSchema,
+  createLeaveSchema,
+  scopedMemberListResponseSchema,
+  departmentResponseSchema,
+  departmentListResponseSchema,
+  teamResponseSchema,
+  teamListResponseSchema,
+  deletedStructureResponseSchema,
+  changedStructureResponseSchema,
+  profileResponseSchema,
+  leaveResponseSchema,
+  leaveListResponseSchema,
+  leaveDecisionResponseSchema,
 } from '@kaaryasthan/shared';
 const schema = (value: z.ZodType) =>
   z.toJSONSchema(value, { target: 'openapi-3.0' });
@@ -203,6 +222,21 @@ export const openApiDocument = {
         responses: { '200': authResponse(memberListResponseSchema) },
       },
     },
+    '/api/v1/memberships/scoped': {
+      get: {
+        summary: 'List scoped member details',
+        parameters: pageParameters,
+        responses: { '200': authResponse(scopedMemberListResponseSchema) },
+      },
+    },
+    '/api/v1/memberships/{memberId}/department': {
+      parameters: pathParameter('memberId'),
+      patch: authPost(
+        'Change member department',
+        changeMemberDepartmentSchema,
+        changedStructureResponseSchema,
+      ),
+    },
     '/api/v1/memberships/me/leave': {
       post: authPost(
         'Leave the active organization',
@@ -311,6 +345,120 @@ export const openApiDocument = {
         undefined,
         finishedTransferResponseSchema,
       ),
+    },
+    '/api/v1/departments': {
+      get: {
+        summary: 'List departments',
+        parameters: pageParameters,
+        responses: { '200': authResponse(departmentListResponseSchema) },
+      },
+      post: authPost(
+        'Create department',
+        createDepartmentSchema,
+        departmentResponseSchema,
+        '201',
+      ),
+    },
+    '/api/v1/departments/{departmentId}': {
+      parameters: pathParameter('departmentId'),
+      get: {
+        summary: 'Get department',
+        responses: { '200': authResponse(departmentResponseSchema) },
+      },
+      patch: authPost(
+        'Update department',
+        updateDepartmentSchema,
+        departmentResponseSchema,
+      ),
+      delete: {
+        summary: 'Delete department',
+        responses: { '200': authResponse(deletedStructureResponseSchema) },
+      },
+    },
+    '/api/v1/teams': {
+      get: {
+        summary: 'List teams',
+        parameters: pageParameters,
+        responses: { '200': authResponse(teamListResponseSchema) },
+      },
+      post: authPost(
+        'Create team',
+        createTeamSchema,
+        teamResponseSchema,
+        '201',
+      ),
+    },
+    '/api/v1/teams/{teamId}': {
+      parameters: pathParameter('teamId'),
+      get: {
+        summary: 'Get team',
+        responses: { '200': authResponse(teamResponseSchema) },
+      },
+      patch: authPost('Update team', updateTeamSchema, teamResponseSchema),
+      delete: {
+        summary: 'Delete team',
+        responses: { '200': authResponse(deletedStructureResponseSchema) },
+      },
+    },
+    '/api/v1/teams/{teamId}/members': {
+      parameters: pathParameter('teamId'),
+      post: authPost(
+        'Add team member',
+        addTeamMemberSchema,
+        changedStructureResponseSchema,
+      ),
+    },
+    '/api/v1/teams/{teamId}/members/{memberId}': {
+      parameters: [...pathParameter('teamId'), ...pathParameter('memberId')],
+      delete: {
+        summary: 'Remove team member',
+        responses: { '200': authResponse(changedStructureResponseSchema) },
+      },
+    },
+    '/api/v1/profiles/me': {
+      get: {
+        summary: 'Get own member profile',
+        responses: { '200': authResponse(profileResponseSchema) },
+      },
+      patch: authPost(
+        'Update own member profile',
+        updateProfileSchema,
+        profileResponseSchema,
+      ),
+    },
+    '/api/v1/leave': {
+      post: authPost(
+        'Request leave',
+        createLeaveSchema,
+        leaveResponseSchema,
+        '201',
+      ),
+    },
+    '/api/v1/leave/mine': {
+      get: {
+        summary: 'List own leave',
+        parameters: pageParameters,
+        responses: { '200': authResponse(leaveListResponseSchema) },
+      },
+    },
+    '/api/v1/leave/pending': {
+      get: {
+        summary: 'List leave awaiting decision in scope',
+        parameters: pageParameters,
+        responses: { '200': authResponse(leaveListResponseSchema) },
+      },
+    },
+    '/api/v1/leave/{leaveId}/approve': {
+      parameters: pathParameter('leaveId'),
+      post: authPost('Approve leave', undefined, leaveDecisionResponseSchema),
+    },
+    '/api/v1/leave/{leaveId}/reject': {
+      parameters: pathParameter('leaveId'),
+      post: authPost('Reject leave', undefined, leaveDecisionResponseSchema),
+    },
+    '/api/v1/leave/{leaveId}/cancel': {
+      parameters: pathParameter('leaveId'),
+      post: authPost('Cancel leave', undefined, leaveDecisionResponseSchema),
     },
     '/api/v1/auth/csrf': {
       get: {

@@ -3,6 +3,7 @@ import { Redis } from '@upstash/redis';
 import { readEnv } from '../config/env.js';
 import { AppError } from '../errors/app-error.js';
 import { hmac } from '../lib/auth-crypto.js';
+import { clientIp } from '../lib/client-ip.js';
 
 export interface AuthRateStore {
   incr(key: string): Promise<number>;
@@ -12,6 +13,31 @@ export interface AuthRateStore {
 }
 type Store = AuthRateStore;
 let store: Store | undefined;
+const memory = new Map<string, { value: number; expiresAt: number }>();
+const localStore: Store = {
+  async incr(key) {
+    const row = memory.get(key);
+    const value = row && row.expiresAt > Date.now() ? row.value + 1 : 1;
+    memory.set(key, {
+      value,
+      expiresAt: row?.expiresAt ?? Date.now() + 600_000,
+    });
+    return value;
+  },
+  async expire(key, seconds) {
+    const row = memory.get(key);
+    if (row) row.expiresAt = Date.now() + seconds * 1000;
+    return 1;
+  },
+  async get<T>(key: string) {
+    const row = memory.get(key);
+    return (row && row.expiresAt > Date.now() ? row.value : null) as T | null;
+  },
+  async set(key, value, options) {
+    memory.set(key, { value, expiresAt: Date.now() + options.ex * 1000 });
+    return 'OK';
+  },
+};
 export function setTestAuthRateStore(value?: Store): void {
   if (process.env.NODE_ENV !== 'test') throw new Error('Test-only');
   store = value;
@@ -19,6 +45,7 @@ export function setTestAuthRateStore(value?: Store): void {
 function redis(): Store {
   if (store) return store;
   const env = readEnv();
+  if (env.AUTH_E2E_MEMORY_RATE_STORE) return localStore;
   if (!env.KV_REST_API_URL || !env.KV_REST_API_TOKEN)
     throw new Error('Redis is not configured');
   return (store = new Redis({
@@ -33,14 +60,14 @@ export const authRateLimit: RequestHandler = async (
 ) => {
   try {
     const env = readEnv();
-    const clientIp = request.ip ?? 'unknown';
-    const ipKey = 'auth:ip:' + hmac('rate-ip', clientIp);
+    const ip = clientIp(request);
+    const ipKey = 'auth:ip:' + hmac('rate-ip', ip);
     const email =
       typeof request.body?.email === 'string'
         ? request.body.email.trim().toLowerCase()
         : undefined;
     const emailKey = email
-      ? 'auth:email-ip:' + hmac('rate-email-ip', email + '\0' + clientIp)
+      ? 'auth:email-ip:' + hmac('rate-email-ip', email + '\0' + ip)
       : undefined;
     const emailHmac = email ? hmac('rate-email', email) : undefined;
     const globalEmailKey = emailHmac ? 'auth:email:' + emailHmac : undefined;

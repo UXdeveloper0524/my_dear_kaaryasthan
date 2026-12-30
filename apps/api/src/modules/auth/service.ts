@@ -115,6 +115,7 @@ type UserView = {
   emailEncrypted: { keyVersion: number; value: string };
   status: 'pending' | 'active' | 'disabled';
   verifiedAt?: Date | null;
+  mfaEnabledAt?: Date | null;
 };
 type SessionView = {
   id: string;
@@ -131,6 +132,7 @@ export function safeUser(user: UserView) {
     email: decrypt('email', user.emailEncrypted),
     status: user.status,
     verifiedAt: user.verifiedAt ? date(user.verifiedAt) : null,
+    mfaEnabled: !!user.mfaEnabledAt,
   };
 }
 export function safeSession(session: SessionView, current = false) {
@@ -198,7 +200,7 @@ async function issueEmailToken(
     '/verify-email',
     readEnv().WEB_PUBLIC_URL ?? readEnv().WEB_ORIGIN.split(',')[0],
   );
-  url.searchParams.set('token', raw);
+  url.hash = 'token=' + encodeURIComponent(raw);
   await getMailer().send({
     to: email,
     subject: 'Verify your Kaaryasthan email',

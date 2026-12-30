@@ -11,6 +11,10 @@ import {
   Invitation,
   LookupRoute,
   OwnershipTransfer,
+  Department,
+  Team,
+  MemberProfile,
+  Leave,
 } from '../src/modules/tenant/models.js';
 import { Session, User } from '../src/modules/auth/models.js';
 
@@ -69,6 +73,10 @@ async function main() {
     Invitation,
     LookupRoute,
     OwnershipTransfer,
+    Department,
+    Team,
+    MemberProfile,
+    Leave,
     Session,
   ]) {
     await model.createIndexes();
@@ -157,6 +165,31 @@ async function main() {
     process.stdout.write(`${model.modelName} index ${found.name}: IXSCAN\n`);
   }
   const membershipIndexes = await Membership.collection.indexes();
+  const pendingLeaveLookupIndex = membershipIndexes.find(
+    (index) =>
+      JSON.stringify(index.key) ===
+      JSON.stringify({ userId: 1, status: 1, organizationId: 1 }),
+  );
+  if (!pendingLeaveLookupIndex)
+    throw new Error('Pending-leave membership lookup index missing');
+  const pendingLeaveLookupPlan = await Membership.collection
+    .find({
+      userId: new mongoose.Types.ObjectId(),
+      status: 'active',
+      organizationId: new mongoose.Types.ObjectId(),
+    })
+    .hint(pendingLeaveLookupIndex.name!)
+    .limit(1)
+    .explain('executionStats');
+  if (
+    !JSON.stringify(pendingLeaveLookupPlan.queryPlanner.winningPlan).includes(
+      'IXSCAN',
+    )
+  )
+    throw new Error('Pending-leave membership lookup index explain failed');
+  process.stdout.write(
+    `${pendingLeaveLookupIndex.name}: pending-leave membership lookup IXSCAN\n`,
+  );
   const myOrganizationsIndex = membershipIndexes.find(
     (index) =>
       JSON.stringify(index.key) ===
@@ -194,6 +227,25 @@ async function main() {
       { organizationId: 1, nameCanonical: 1 },
       {
         organizationId: new mongoose.Types.ObjectId(),
+        nameCanonical: 'migration-probe',
+        deletedAt: { $type: 'null' },
+      },
+    ],
+    [
+      Department,
+      { organizationId: 1, nameCanonical: 1 },
+      {
+        organizationId: new mongoose.Types.ObjectId(),
+        nameCanonical: 'migration-probe',
+        deletedAt: { $type: 'null' },
+      },
+    ],
+    [
+      Team,
+      { organizationId: 1, departmentId: 1, nameCanonical: 1 },
+      {
+        organizationId: new mongoose.Types.ObjectId(),
+        departmentId: new mongoose.Types.ObjectId(),
         nameCanonical: 'migration-probe',
         deletedAt: { $type: 'null' },
       },

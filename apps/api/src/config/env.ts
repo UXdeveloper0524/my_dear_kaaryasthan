@@ -83,6 +83,16 @@ export const envSchema = z
     MAIL_API_KEY: z.preprocess(optionalNonEmpty, z.string().optional()),
     MAIL_FROM: z.preprocess(optionalNonEmpty, z.email().optional()),
     WEB_PUBLIC_URL: z.preprocess(optionalNonEmpty, z.url().optional()),
+    WEB_PROXY_SECRET: z.preprocess(
+      optionalNonEmpty,
+      z.string().min(32).optional(),
+    ),
+    REQUIRE_PROXY_SIGNATURE: z.enum(['true', 'false']).optional(),
+    AUTH_E2E_MEMORY_RATE_STORE: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
+    AUTH_DEV_OUTBOX_DIR: z.preprocess(optionalNonEmpty, z.string().optional()),
   })
   .superRefine((env, context) => {
     if (env.WEB_ORIGIN) {
@@ -97,6 +107,12 @@ export const envSchema = z
       }
     }
     if (env.NODE_ENV === 'production') {
+      if (env.REQUIRE_PROXY_SIGNATURE === 'false')
+        context.addIssue({
+          code: 'custom',
+          path: ['REQUIRE_PROXY_SIGNATURE'],
+          message: 'Required in production',
+        });
       if (
         env.WEB_PUBLIC_URL &&
         new URL(env.WEB_PUBLIC_URL).protocol !== 'https:'
@@ -115,6 +131,7 @@ export const envSchema = z
         'KEY_MASTER_V1',
         'MAIL_FROM',
         'WEB_PUBLIC_URL',
+        'WEB_PROXY_SECRET',
         'MAIL_API_KEY',
       ] as const) {
         if (!env[name]) {
@@ -136,6 +153,17 @@ export const envSchema = z
         code: 'custom',
         path: ['AUTH_DEV_OUTBOX'],
         message: 'Development only',
+      });
+    if (
+      env.AUTH_E2E_MEMORY_RATE_STORE &&
+      (env.NODE_ENV !== 'development' ||
+        !!process.env.VERCEL ||
+        !!env.VERCEL_ENV)
+    )
+      context.addIssue({
+        code: 'custom',
+        path: ['AUTH_E2E_MEMORY_RATE_STORE'],
+        message: 'Local development only',
       });
     if (env.NODE_ENV === 'production' && env.MAIL_PROVIDER !== 'resend')
       context.addIssue({
@@ -177,6 +205,10 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env) {
   }
   return {
     ...result.data,
+    REQUIRE_PROXY_SIGNATURE:
+      result.data.REQUIRE_PROXY_SIGNATURE === 'true' ||
+      (result.data.NODE_ENV === 'production' &&
+        result.data.REQUIRE_PROXY_SIGNATURE !== 'false'),
     WEB_ORIGIN: result.data.WEB_ORIGIN ?? 'http://localhost:3000',
     MONGODB_DB_NAME: result.data.MONGODB_DB_NAME ?? 'kaaryasthan',
   };

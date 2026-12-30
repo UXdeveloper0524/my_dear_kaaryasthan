@@ -35,6 +35,7 @@ const membershipSchema = new Schema(
     scopeGrants: { type: Schema.Types.Mixed, default: {} },
     isOwner: { type: Boolean, default: false },
     authorityVersion: { type: Number, default: 0 },
+    departmentId: { type: Schema.Types.ObjectId, default: null },
   },
   base,
 );
@@ -47,6 +48,12 @@ membershipSchema.index({ organizationId: 1, roleId: 1, status: 1 });
 membershipSchema.index({ organizationId: 1, status: 1, _id: 1 });
 membershipSchema.index({ userId: 1, status: 1, organizationId: 1 });
 membershipSchema.index({ userId: 1, status: 1, _id: 1 });
+membershipSchema.index({
+  organizationId: 1,
+  departmentId: 1,
+  status: 1,
+  _id: 1,
+});
 
 const roleSchema = new Schema(
   {
@@ -148,6 +155,84 @@ ownershipTransferSchema.index(
 );
 ownershipTransferSchema.index({ organizationId: 1, _id: 1 });
 
+const departmentSchema = new Schema(
+  {
+    organizationId: { type: Schema.Types.ObjectId, required: true },
+    name: { type: String, required: true },
+    nameCanonical: { type: String, required: true },
+    managerId: { type: Schema.Types.ObjectId, default: null },
+    authorityVersion: { type: Number, default: 0 },
+    deletedAt: { type: Date, default: null },
+  },
+  base,
+);
+departmentSchema.index(
+  { organizationId: 1, nameCanonical: 1 },
+  { unique: true, partialFilterExpression: { deletedAt: { $type: 'null' } } },
+);
+departmentSchema.index({ organizationId: 1, managerId: 1, deletedAt: 1 });
+departmentSchema.index({ organizationId: 1, deletedAt: 1, _id: 1 });
+
+const teamSchema = new Schema(
+  {
+    organizationId: { type: Schema.Types.ObjectId, required: true },
+    departmentId: { type: Schema.Types.ObjectId, required: true },
+    name: { type: String, required: true },
+    nameCanonical: { type: String, required: true },
+    leadId: { type: Schema.Types.ObjectId, default: null },
+    memberIds: { type: [Schema.Types.ObjectId], default: [] },
+    deletedAt: { type: Date, default: null },
+  },
+  base,
+);
+teamSchema.index(
+  { organizationId: 1, departmentId: 1, nameCanonical: 1 },
+  { unique: true, partialFilterExpression: { deletedAt: { $type: 'null' } } },
+);
+teamSchema.index({ organizationId: 1, departmentId: 1, deletedAt: 1, _id: 1 });
+teamSchema.index({ organizationId: 1, leadId: 1, deletedAt: 1 });
+teamSchema.index({ organizationId: 1, memberIds: 1, deletedAt: 1 });
+
+const profileSchema = new Schema(
+  {
+    organizationId: { type: Schema.Types.ObjectId, required: true },
+    userId: { type: Schema.Types.ObjectId, required: true },
+    timezone: { type: String, default: null },
+    availability: {
+      type: String,
+      enum: ['available', 'busy', 'away', 'on_leave'],
+      default: 'available',
+    },
+    workingHours: {
+      type: [{ weekday: Number, startMinute: Number, endMinute: Number }],
+      default: [],
+    },
+  },
+  base,
+);
+profileSchema.index({ organizationId: 1, userId: 1 }, { unique: true });
+
+const leaveSchema = new Schema(
+  {
+    organizationId: { type: Schema.Types.ObjectId, required: true },
+    userId: { type: Schema.Types.ObjectId, required: true },
+    startDate: { type: String, required: true },
+    endDate: { type: String, required: true },
+    timezone: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected', 'cancelled'],
+      required: true,
+    },
+    decidedBy: { type: Schema.Types.ObjectId, default: null },
+    decidedAt: { type: Date, default: null },
+  },
+  base,
+);
+leaveSchema.index({ organizationId: 1, userId: 1, status: 1, startDate: 1 });
+leaveSchema.index({ organizationId: 1, userId: 1, _id: 1 });
+leaveSchema.index({ organizationId: 1, status: 1, _id: 1 });
+
 const auditSchema = new Schema(
   {
     organizationId: { type: Schema.Types.ObjectId, required: true },
@@ -206,6 +291,10 @@ type LookupRouteDoc = mongoose.InferSchemaType<typeof lookupRouteSchema>;
 type OwnershipTransferDoc = mongoose.InferSchemaType<
   typeof ownershipTransferSchema
 >;
+type DepartmentDoc = mongoose.InferSchemaType<typeof departmentSchema>;
+type TeamDoc = mongoose.InferSchemaType<typeof teamSchema>;
+type ProfileDoc = mongoose.InferSchemaType<typeof profileSchema>;
+type LeaveDoc = mongoose.InferSchemaType<typeof leaveSchema>;
 type TenantAuditDoc = mongoose.InferSchemaType<typeof auditSchema>;
 type SystemAuditDoc = mongoose.InferSchemaType<typeof systemAuditSchema>;
 type SystemReceiptDoc = mongoose.InferSchemaType<typeof systemReceiptSchema>;
@@ -241,6 +330,18 @@ export const OwnershipTransfer =
     ownershipTransferSchema,
     'ownershipTransfers',
   );
+export const Department =
+  (mongoose.models.Department as mongoose.Model<DepartmentDoc> | undefined) ??
+  mongoose.model<DepartmentDoc>('Department', departmentSchema, 'departments');
+export const Team =
+  (mongoose.models.Team as mongoose.Model<TeamDoc> | undefined) ??
+  mongoose.model<TeamDoc>('Team', teamSchema, 'teams');
+export const MemberProfile =
+  (mongoose.models.MemberProfile as mongoose.Model<ProfileDoc> | undefined) ??
+  mongoose.model<ProfileDoc>('MemberProfile', profileSchema, 'memberProfiles');
+export const Leave =
+  (mongoose.models.Leave as mongoose.Model<LeaveDoc> | undefined) ??
+  mongoose.model<LeaveDoc>('Leave', leaveSchema, 'leave');
 export const TenantAudit =
   (mongoose.models.TenantAudit as mongoose.Model<TenantAuditDoc> | undefined) ??
   mongoose.model<TenantAuditDoc>('TenantAudit', auditSchema, 'auditLogs');

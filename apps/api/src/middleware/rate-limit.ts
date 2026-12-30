@@ -5,6 +5,7 @@ import { Redis } from '@upstash/redis';
 import { readEnv } from '../config/env.js';
 import { AppError } from '../errors/app-error.js';
 import { logger } from '../lib/logger.js';
+import { clientIp } from '../lib/client-ip.js';
 
 type LimitResult = Pick<
   Awaited<ReturnType<Ratelimit['limit']>>,
@@ -13,9 +14,22 @@ type LimitResult = Pick<
 type Limit = (identifier: string) => Promise<LimitResult>;
 
 let limiter: Ratelimit | undefined;
+const localCounts = new Map<string, { count: number; reset: number }>();
 
 function getLimiter(): Limit | undefined {
-  const { KV_REST_API_URL, KV_REST_API_TOKEN } = readEnv();
+  const { KV_REST_API_URL, KV_REST_API_TOKEN, AUTH_E2E_MEMORY_RATE_STORE } =
+    readEnv();
+  if (AUTH_E2E_MEMORY_RATE_STORE)
+    return async (key) => {
+      const old = localCounts.get(key);
+      const row =
+        old && old.reset > Date.now()
+          ? { ...old, count: old.count + 1 }
+          : { count: 1, reset: Date.now() + 60_000 };
+      localCounts.set(key, row);
+      // The explicit local E2E store spans both browser projects in one run.
+      return { success: row.count <= 1000, reset: row.reset };
+    };
   if (!KV_REST_API_URL || !KV_REST_API_TOKEN) {
     return undefined;
   }
@@ -30,7 +44,7 @@ function getLimiter(): Limit | undefined {
 export function createRateLimit(limit: Limit): RequestHandler {
   return async (request, response, next) => {
     const identifier = createHash('sha256')
-      .update(request.ip ?? 'unknown')
+      .update(clientIp(request))
       .digest('hex');
     let result: LimitResult;
     try {

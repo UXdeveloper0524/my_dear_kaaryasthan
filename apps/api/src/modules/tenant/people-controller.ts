@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { clientIp } from '../../lib/client-ip.js';
 import { decodeCursor, encodeCursor } from '../../lib/cursor.js';
 import * as service from './people-service.js';
 
@@ -21,7 +22,7 @@ function send(response: Response, data: unknown, status = 200) {
   response.status(status).json({ data, meta: null, error: null });
 }
 function ip(request: Request) {
-  return request.ip ?? 'unknown';
+  return clientIp(request);
 }
 
 export async function listMembers(_request: Request, response: Response) {
@@ -44,6 +45,23 @@ export async function listMembers(_request: Request, response: Response) {
 export async function getMember(_request: Request, response: Response) {
   send(response, {
     member: await service.member(context(response), params(response).memberId!),
+  });
+}
+export async function listScopedMembers(_request: Request, response: Response) {
+  const ctx = context(response),
+    cursor = query(response).cursor;
+  const result = await service.scopedMembers(
+    ctx,
+    cursor
+      ? decodeCursor(cursor, 'members-scoped', ctx.organizationId)
+      : undefined,
+    query(response).limit,
+  );
+  send(response, {
+    ...result,
+    nextCursor: result.nextCursor
+      ? encodeCursor(result.nextCursor, 'members-scoped', ctx.organizationId)
+      : null,
   });
 }
 export async function changeRole(request: Request, response: Response) {

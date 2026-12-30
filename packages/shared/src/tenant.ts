@@ -185,9 +185,14 @@ export const memberSchema = z.object({
   status: z.enum(['active', 'deactivated']),
   email: emailSchema.optional(),
 });
+export const memberDirectorySchema = z.object({
+  id: objectIdSchema,
+  name: z.string(),
+  avatar: z.string().nullable(),
+});
 export const memberListResponseSchema = peopleEnvelope(
   z.object({
-    items: z.array(memberSchema),
+    items: z.array(memberDirectorySchema),
     nextCursor: opaqueCursorSchema.nullable(),
   }),
 );

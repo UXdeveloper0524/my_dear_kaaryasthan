@@ -11,3 +11,5 @@ coverage/
 .husky/_/
 *.tsbuildinfo
 .dev-outbox/
+test-results/
+playwright-report/

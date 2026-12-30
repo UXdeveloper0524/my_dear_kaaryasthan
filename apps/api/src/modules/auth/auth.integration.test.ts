@@ -82,9 +82,10 @@ async function registered() {
     .send({ email, password, displayName: 'Alice' });
   expect(registeredResponse.status).toBe(202);
   expect(messages).toHaveLength(1);
-  const token = new URL(
-    messages[0]!.text.split(' ').at(-1) ?? '',
-  ).searchParams.get('token');
+  const verificationUrl = new URL(messages[0]!.text.split(' ').at(-1) ?? '');
+  expect(verificationUrl.pathname).toBe('/verify-email');
+  expect(verificationUrl.search).toBe('');
+  const token = new URLSearchParams(verificationUrl.hash.slice(1)).get('token');
   expect(token).toBeTruthy();
   const verified = await client.agent
     .post('/api/v1/auth/verify-email')
@@ -141,17 +142,17 @@ describe('Phase 3a auth', () => {
       .post('/api/v1/auth/register')
       .set('X-CSRF-Token', client.csrf)
       .send({ email, password, displayName: 'Alice' });
-    const first = new URL(
-      messages[0]!.text.split(' ').at(-1)!,
-    ).searchParams.get('token');
+    const firstUrl = new URL(messages[0]!.text.split(' ').at(-1)!);
+    expect(firstUrl.search).toBe('');
+    const first = new URLSearchParams(firstUrl.hash.slice(1)).get('token');
     const resent = await client.agent
       .post('/api/v1/auth/verify-email/resend')
       .set('X-CSRF-Token', client.csrf)
       .send({ email });
     expect(resent.status).toBe(202);
-    const second = new URL(
-      messages[1]!.text.split(' ').at(-1)!,
-    ).searchParams.get('token');
+    const secondUrl = new URL(messages[1]!.text.split(' ').at(-1)!);
+    expect(secondUrl.search).toBe('');
+    const second = new URLSearchParams(secondUrl.hash.slice(1)).get('token');
     expect(
       (
         await client.agent
@@ -311,9 +312,9 @@ describe('Phase 3a auth', () => {
       .post('/api/v1/auth/register')
       .set('X-CSRF-Token', second.csrf)
       .send({ email: otherEmail, password, displayName: 'Bob' });
-    const token = new URL(
-      messages.at(-1)!.text.split(' ').at(-1)!,
-    ).searchParams.get('token');
+    const token = new URLSearchParams(
+      new URL(messages.at(-1)!.text.split(' ').at(-1)!).hash.slice(1),
+    ).get('token');
     await second.agent
       .post('/api/v1/auth/verify-email')
       .set('X-CSRF-Token', second.csrf)
@@ -586,6 +587,9 @@ describe('Phase 3b auth', () => {
       .send({ code });
     expect(confirm.status).toBe(200);
     expect(confirm.body.data.recoveryCodes).toHaveLength(10);
+    expect(
+      (await client.agent.get('/api/v1/auth/me')).body.data.user.mfaEnabled,
+    ).toBe(true);
     expect(confirm.body.data.recoveryCodes[0]).toMatch(
       /^[A-Z2-7]{4}(?:-[A-Z2-7]{4}){3}$/,
     );
@@ -597,6 +601,13 @@ describe('Phase 3b auth', () => {
     expect(login.body.data.mfaRequired).toBe(true);
     expect(setCookies(login)).toHaveLength(0);
     const challengeToken = login.body.data.challengeToken as string;
+    // Rate limiting would stop some guesses first, depending on timing.
+    setTestAuthRateStore({
+      incr: async () => 1,
+      expire: async () => 1,
+      get: async () => null,
+      set: async () => 'OK',
+    });
     const guesses = await Promise.all(
       Array.from({ length: 8 }, () =>
         second.agent
@@ -607,8 +618,41 @@ describe('Phase 3b auth', () => {
     );
     expect(guesses.every((result) => result.status !== 200)).toBe(true);
     const challenge = await AuthToken.findOne({ purpose: 'mfa_login' });
-    expect(challenge!.attempts).toBeLessThanOrEqual(5);
+    expect(challenge!.attempts).toBe(5);
     expect(challenge!.invalidatedAt).toBeTruthy();
+  });
+
+  it('delays further 2FA guesses after two wrong codes', async () => {
+    const client = await loggedIn();
+    const setup = await client.agent
+      .post('/api/v1/auth/2fa/setup')
+      .set('X-CSRF-Token', client.csrf)
+      .send({ password });
+    const secret = new URL(setup.body.data.otpauthUri).searchParams.get(
+      'secret',
+    )!;
+    await client.agent
+      .post('/api/v1/auth/2fa/setup/confirm')
+      .set('X-CSRF-Token', client.csrf)
+      .send({ code: TOTP.generate({ secret }) });
+    const second = await browser();
+    const login = await second.agent
+      .post('/api/v1/auth/login')
+      .set('X-CSRF-Token', second.csrf)
+      .send({ email, password });
+    const challengeToken = login.body.data.challengeToken as string;
+    const guess = () =>
+      second.agent
+        .post('/api/v1/auth/2fa/challenge')
+        .set('X-CSRF-Token', second.csrf)
+        .send({ challengeToken, factor: 'totp', code: '000000' });
+    expect((await guess()).body.error.code).toBe('INVALID_MFA_CODE');
+    expect((await guess()).body.error.code).toBe('INVALID_MFA_CODE');
+    // Keep the delay from expiring on a slow machine.
+    for (const key of delayed.keys()) delayed.set(key, Date.now() + 60_000);
+    expect((await guess()).body.error.code).toBe('AUTH_RATE_LIMITED');
+    const challenge = await AuthToken.findOne({ purpose: 'mfa_login' });
+    expect(challenge!.attempts).toBe(2);
   });
 
   it('consumes a recovery code once and marks the new session as MFA verified', async () => {
@@ -661,14 +705,13 @@ describe('Phase 3b auth', () => {
       .set('X-CSRF-Token', second.csrf)
       .send({ email, password });
     expect(login.status).toBe(200);
-    expect(
-      (
-        await first.agent
-          .post('/api/v1/auth/2fa/setup')
-          .set('X-CSRF-Token', first.csrf)
-          .send({ password: 'bad password' })
-      ).status,
-    ).toBe(401);
+    expect(login.body.data.user.mfaEnabled).toBe(false);
+    const denied = await first.agent
+      .post('/api/v1/auth/2fa/setup')
+      .set('X-CSRF-Token', first.csrf)
+      .send({ password: 'bad password' });
+    expect(denied.status).toBe(401);
+    expect(denied.body.error.code).toBe('INVALID_PASSWORD');
     expect(
       (
         await first.agent

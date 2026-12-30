@@ -54,6 +54,7 @@ export const authUserSchema = z.object({
   email: z.email(),
   status: z.enum(['pending', 'active', 'disabled']),
   verifiedAt: z.string().nullable(),
+  mfaEnabled: z.boolean(),
 });
 export const sessionSummarySchema = z.object({
   id: z.string(),

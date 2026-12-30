@@ -3,6 +3,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { errorHandler } from './error-handler.js';
 import { createRateLimit } from './rate-limit.js';
+import { createHmac } from 'node:crypto';
 
 function testApp(
   limit: Parameters<typeof createRateLimit>[0],
@@ -64,5 +65,38 @@ describe('Redis rate limit middleware', () => {
       .get('/resource')
       .set('X-Forwarded-For', '198.51.100.2, 203.0.113.5');
     expect(limit.mock.calls[0]?.[0]).toBe(limit.mock.calls[1]?.[0]);
+  });
+  it('rejects a forged web proxy IP and separates valid signed client IPs', async () => {
+    const secret = 'proxy-test-secret-at-least-thirty-two-bytes';
+    vi.stubEnv('WEB_PROXY_SECRET', secret);
+    const limit = vi.fn().mockResolvedValue({ success: true, reset: 0 });
+    const app = testApp(limit);
+    const time = String(Date.now());
+    const signed = (ip: string) => ({
+      'x-kaaryasthan-proxy-ip': ip,
+      'x-kaaryasthan-proxy-time': time,
+      'x-kaaryasthan-proxy-signature': createHmac('sha256', secret)
+        .update(`${ip}\n${time}`)
+        .digest('hex'),
+    });
+    await request(app).get('/resource').set(signed('198.51.100.10'));
+    await request(app).get('/resource').set(signed('198.51.100.11'));
+    expect(limit.mock.calls[0]?.[0]).not.toBe(limit.mock.calls[1]?.[0]);
+    await request(app)
+      .get('/resource')
+      .set({
+        ...signed('198.51.100.12'),
+        'x-kaaryasthan-proxy-signature': '0'.repeat(64),
+        'x-forwarded-for': '198.51.100.99',
+      });
+    await request(app)
+      .get('/resource')
+      .set({
+        ...signed('198.51.100.13'),
+        'x-kaaryasthan-proxy-signature': '0'.repeat(64),
+        'x-forwarded-for': '198.51.100.100',
+      });
+    expect(limit.mock.calls[2]?.[0]).toBe(limit.mock.calls[3]?.[0]);
+    vi.unstubAllEnvs();
   });
 });
