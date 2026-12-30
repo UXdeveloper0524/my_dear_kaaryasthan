@@ -601,6 +601,13 @@ describe('Phase 3b auth', () => {
     expect(login.body.data.mfaRequired).toBe(true);
     expect(setCookies(login)).toHaveLength(0);
     const challengeToken = login.body.data.challengeToken as string;
+    // Rate limiting would stop some guesses first, depending on timing.
+    setTestAuthRateStore({
+      incr: async () => 1,
+      expire: async () => 1,
+      get: async () => null,
+      set: async () => 'OK',
+    });
     const guesses = await Promise.all(
       Array.from({ length: 8 }, () =>
         second.agent
@@ -611,8 +618,41 @@ describe('Phase 3b auth', () => {
     );
     expect(guesses.every((result) => result.status !== 200)).toBe(true);
     const challenge = await AuthToken.findOne({ purpose: 'mfa_login' });
-    expect(challenge!.attempts).toBeLessThanOrEqual(5);
+    expect(challenge!.attempts).toBe(5);
     expect(challenge!.invalidatedAt).toBeTruthy();
+  });
+
+  it('delays further 2FA guesses after two wrong codes', async () => {
+    const client = await loggedIn();
+    const setup = await client.agent
+      .post('/api/v1/auth/2fa/setup')
+      .set('X-CSRF-Token', client.csrf)
+      .send({ password });
+    const secret = new URL(setup.body.data.otpauthUri).searchParams.get(
+      'secret',
+    )!;
+    await client.agent
+      .post('/api/v1/auth/2fa/setup/confirm')
+      .set('X-CSRF-Token', client.csrf)
+      .send({ code: TOTP.generate({ secret }) });
+    const second = await browser();
+    const login = await second.agent
+      .post('/api/v1/auth/login')
+      .set('X-CSRF-Token', second.csrf)
+      .send({ email, password });
+    const challengeToken = login.body.data.challengeToken as string;
+    const guess = () =>
+      second.agent
+        .post('/api/v1/auth/2fa/challenge')
+        .set('X-CSRF-Token', second.csrf)
+        .send({ challengeToken, factor: 'totp', code: '000000' });
+    expect((await guess()).body.error.code).toBe('INVALID_MFA_CODE');
+    expect((await guess()).body.error.code).toBe('INVALID_MFA_CODE');
+    // Keep the delay from expiring on a slow machine.
+    for (const key of delayed.keys()) delayed.set(key, Date.now() + 60_000);
+    expect((await guess()).body.error.code).toBe('AUTH_RATE_LIMITED');
+    const challenge = await AuthToken.findOne({ purpose: 'mfa_login' });
+    expect(challenge!.attempts).toBe(2);
   });
 
   it('consumes a recovery code once and marks the new session as MFA verified', async () => {
