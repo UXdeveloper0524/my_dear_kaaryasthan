@@ -9,11 +9,14 @@ import {
   loginSchema,
   loginResponseSchema,
   acceptedResponseSchema,
-} from '@kaaryasthan/shared';
+} from '@kaaryasthan/shared/auth';
 import type { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api/client';
+import { safeReturnPath } from '@/lib/return-path';
+import { useFragmentToken } from '@/lib/use-fragment-token';
 import { errorMessage } from './error-message';
+import { MfaChallenge } from './mfa-challenge';
 
 type Values = z.infer<typeof loginSchema>;
 export function LoginForm() {
@@ -23,12 +26,25 @@ export function LoginForm() {
   const [issue, setIssue] = useState('');
   const [unverified, setUnverified] = useState(false);
   const [resending, setResending] = useState(false);
+  const [challengeToken, setChallengeToken] = useState('');
+  const invitationToken = useFragmentToken();
   const {
     register,
     handleSubmit,
     watch,
+    setValue,
     formState: { errors: fields, isSubmitting },
   } = useForm<Values>({ resolver: zodResolver(loginSchema) });
+  function finish() {
+    const target = safeReturnPath(
+      new URLSearchParams(window.location.search).get('returnTo'),
+    );
+    window.location.assign(
+      target === '/invitations/accept' && invitationToken
+        ? `${target}#token=${encodeURIComponent(invitationToken)}`
+        : target,
+    );
+  }
   async function submit(values: Values) {
     setIssue('');
     setUnverified(false);
@@ -38,10 +54,10 @@ export function LoginForm() {
         body: JSON.stringify(values),
       });
       if ('mfaRequired' in result.data) {
-        setIssue(t('mfaPending'));
+        setChallengeToken(result.data.challengeToken);
         return;
       }
-      window.location.assign('/');
+      finish();
     } catch (error) {
       if ((error as { code?: string }).code === 'EMAIL_NOT_VERIFIED')
         setUnverified(true);
@@ -62,6 +78,18 @@ export function LoginForm() {
       setResending(false);
     }
   }
+  if (challengeToken)
+    return (
+      <MfaChallenge
+        challengeToken={challengeToken}
+        onSuccess={finish}
+        onRestart={(message) => {
+          setChallengeToken('');
+          setValue('password', '');
+          setIssue(message);
+        }}
+      />
+    );
   return (
     <section className="auth-card" aria-labelledby="login-title">
       <h1 id="login-title">{t('loginTitle')}</h1>
@@ -106,6 +134,7 @@ export function LoginForm() {
           {t('resend')}
         </Button>
       )}
+      <Link href="/forgot-password">{t('forgotLink')}</Link>
       <Link href="/register">{t('registerLink')}</Link>
     </section>
   );

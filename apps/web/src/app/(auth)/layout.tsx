@@ -1,5 +1,5 @@
-import Image from 'next/image';
 import { getTranslations } from 'next-intl/server';
+import { BrandLogo } from '@/components/brand-logo';
 
 export const dynamic = 'force-dynamic';
 export default async function AuthLayout({
@@ -11,13 +11,7 @@ export default async function AuthLayout({
   return (
     <main className="auth-layout">
       <div className="auth-brand">
-        <Image
-          src="/brand/kaaryasthan-logo-horizontal-colour.svg"
-          alt={t('name')}
-          width={300}
-          height={60}
-          priority
-        />
+        <BrandLogo alt={t('name')} width={300} height={60} />
         <p>{t('descriptor')}</p>
       </div>
       {children}

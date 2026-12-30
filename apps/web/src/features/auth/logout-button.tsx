@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { logoutResponseSchema } from '@kaaryasthan/shared';
+import { logoutResponseSchema } from '@kaaryasthan/shared/auth';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api/client';
 

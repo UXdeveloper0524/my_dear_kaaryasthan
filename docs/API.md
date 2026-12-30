@@ -20,7 +20,6 @@ All routes below begin `/api/v1/auth`, return `Cache-Control: private, no-store`
 | POST /register              | `{email,password,displayName}` | 202 `{accepted:true}` for new or existing email; existing email receives an account notice                                                                               |
 | POST /verify-email/resend   | `{email}`                      | 202 `{accepted:true}`                                                                                                                                                    |
 | POST /verify-email          | `{token}`                      | 200 `{verified:true}`; token expires after 24 hours and only newest token works                                                                                          |
-
 | POST /login                 | `{email,password}`             | 200 `{user,session}` and access/refresh cookies, or `{mfaRequired:true,challengeToken}` with no session; unverified correct credentials receive 403 `EMAIL_NOT_VERIFIED` |
 | POST /refresh               | Refresh cookie                 | 200 `{user,session}` and rotated cookies; used token within 10 seconds returns 409 `REFRESH_RETRY`, later reuse revokes the family                                       |
 | POST /logout                | Cookies                        | 200 `{loggedOut:true}` and cleared cookies                                                                                                                               |
@@ -132,6 +131,8 @@ All paths are under `/api/v1/auth`, use shared Zod schemas, and return `Cache-Co
 | POST /2fa/challenge                 | `{challengeToken,factor,code}`  | `{user,session,remainingRecoveryCodes?}` and cookies                     |
 | POST /2fa/disable                   | `{password,factor,code}`        | `{enabled:false}`                                                        |
 | POST /2fa/recovery-codes/regenerate | `{password,code}`               | `{recoveryCodes,remainingCount:10}`                                      |
+
+`user` in every `{user,session}` response includes `mfaEnabled`. A wrong password on `/change-password` or a `/2fa/*` route returns 401 `INVALID_PASSWORD`, and a wrong code returns 401 `INVALID_MFA_CODE`. Only 401 `UNAUTHORIZED` means the session ended; clients must not refresh and retry on the others, because each retry spends a limited attempt.
 
 Correct-password login on a 2FA account returns `{mfaRequired:true,challengeToken}` without a session. The challenge expires in 5 minutes and permits at most 5 atomically reserved attempts. TOTP accepts a 30-second step plus or minus one and rejects replay. Recovery codes are single use. Reset tokens last 1 hour; a new request invalidates earlier tokens. Reset never signs the user in and does not bypass 2FA. Sensitive authenticated routes have an additional fail-closed limit of 5 requests per user and per user/IP in 10 minutes.
 

@@ -1,6 +1,6 @@
 import { authOperations } from './auth-operations-repository.js';
 import mongoose from 'mongoose';
-import { AppError, UnauthorizedError } from '../../errors/app-error.js';
+import { AppError } from '../../errors/app-error.js';
 import {
   activeKeyVersion,
   decrypt,
@@ -37,6 +37,10 @@ function invalidToken(): never {
 }
 function invalidFactor(): never {
   throw new AppError(401, 'INVALID_MFA_CODE', 'Invalid security code');
+}
+// Distinct from UNAUTHORIZED so clients do not treat a typo as an ended session.
+function invalidPassword(): never {
+  throw new AppError(401, 'INVALID_PASSWORD', 'Incorrect password');
 }
 function weak(): never {
   throw new AppError(400, 'WEAK_PASSWORD', 'Choose a stronger password');
@@ -248,7 +252,7 @@ export async function changePassword(
       context.ip,
       user._id,
     );
-    throw new UnauthorizedError();
+    invalidPassword();
   }
   if (!validatePassword(newPassword)) weak();
   if (await verifyPassword(user.passwordHash, newPassword))
@@ -328,7 +332,7 @@ export async function setup(
       context.ip,
       user._id,
     );
-    throw new UnauthorizedError();
+    invalidPassword();
   }
   if (user.mfaEnabledAt)
     throw new AppError(
@@ -609,7 +613,7 @@ export async function disable(
       context.ip,
       user._id,
     );
-    throw new UnauthorizedError();
+    invalidPassword();
   }
   if (!user.mfaEnabledAt)
     throw new AppError(
@@ -663,7 +667,7 @@ export async function regenerate(
       context.ip,
       user._id,
     );
-    throw new UnauthorizedError();
+    invalidPassword();
   }
   if (!user.mfaEnabledAt)
     throw new AppError(

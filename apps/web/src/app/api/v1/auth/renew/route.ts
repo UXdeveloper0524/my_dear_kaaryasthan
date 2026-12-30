@@ -1,16 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-
-function safeReturnPath(value: string | null): string {
-  if (
-    !value ||
-    !value.startsWith('/') ||
-    value.startsWith('//') ||
-    value.includes('//') ||
-    value.includes('\\')
-  )
-    return '/';
-  return value;
-}
+import { safeReturnPath } from '@/lib/return-path';
 
 export async function GET(request: NextRequest) {
   const navigation =
@@ -62,9 +51,12 @@ export async function GET(request: NextRequest) {
       }).catch(() => null);
     }
   }
+  const returnTo = safeReturnPath(request.nextUrl.searchParams.get('returnTo'));
   const destination = fresh?.ok
-    ? safeReturnPath(request.nextUrl.searchParams.get('returnTo'))
-    : '/login';
+    ? returnTo
+    : returnTo === '/'
+      ? '/login'
+      : `/login?returnTo=${encodeURIComponent(returnTo)}`;
   const response = NextResponse.redirect(new URL(destination, request.url));
   response.headers.set('Cache-Control', 'private, no-store');
   response.headers.set('Referrer-Policy', 'no-referrer');

@@ -14,6 +14,8 @@ if (
   );
 process.env.NODE_ENV = 'development';
 process.env.AUTH_E2E_MEMORY_RATE_STORE = 'true';
+process.env.AUTH_IP_LIMIT_PER_10_MIN = '1000';
+process.env.AUTH_EMAIL_IP_LIMIT_PER_10_MIN = '1000';
 process.env.AUTH_DEV_OUTBOX = 'true';
 process.env.MONGODB_DB_NAME = 'kaaryasthan_e2e';
 process.env.KEY_MASTER_V1 = randomBytes(32).toString('base64url');
@@ -37,8 +39,9 @@ const replSet = await MongoMemoryReplSet.create({
 });
 process.env.MONGODB_URI = replSet.getUri();
 const { default: app } = await import('../src/app.js');
-const server = app.listen(4000, () =>
-  process.stdout.write('E2E API ready on port 4000\n'),
+const port = Number(process.env.E2E_API_PORT ?? 4000);
+const server = app.listen(port, () =>
+  process.stdout.write(`E2E API ready on port ${port}\n`),
 );
 async function stop() {
   server.close();

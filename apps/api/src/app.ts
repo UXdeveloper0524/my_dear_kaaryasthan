@@ -10,6 +10,7 @@ import { openApiDocument } from './lib/openapi.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
 import { requestId } from './middleware/request-id.js';
 import { rateLimit } from './middleware/rate-limit.js';
+import { requireProxySignature } from './middleware/require-proxy-signature.js';
 import { registerRoute } from './middleware/route-policy.js';
 import { validateQuery } from './middleware/validate.js';
 import { authRoutes } from './modules/auth/routes.js';
@@ -56,7 +57,7 @@ app.use(
 );
 app.use(express.json({ limit: '1mb' }));
 app.use('/api/v1', rateLimit);
-app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/auth', requireProxySignature, authRoutes);
 
 registerRoute(
   app,
@@ -106,7 +107,8 @@ registerRoute(
   },
 );
 
-app.use('/api/v1', tenantRoutes);
+// Future API-key routes belong in a separate public router before this gate.
+app.use('/api/v1', requireProxySignature, tenantRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

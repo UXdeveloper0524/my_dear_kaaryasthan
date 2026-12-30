@@ -5,7 +5,10 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { registerSchema, acceptedResponseSchema } from '@kaaryasthan/shared';
+import {
+  registerSchema,
+  acceptedResponseSchema,
+} from '@kaaryasthan/shared/auth';
 import type { z } from 'zod';
 import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api/client';

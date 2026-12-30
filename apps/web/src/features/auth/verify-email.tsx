@@ -3,7 +3,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { verifyEmailSchema, verifiedResponseSchema } from '@kaaryasthan/shared';
+import {
+  verifyEmailSchema,
+  verifiedResponseSchema,
+} from '@kaaryasthan/shared/auth';
 import { apiRequest } from '@/lib/api/client';
 import { errorMessage } from './error-message';
 

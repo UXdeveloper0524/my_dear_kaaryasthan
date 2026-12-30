@@ -32,6 +32,20 @@ describe('environment validation', () => {
     }
   });
 
+  it('refuses production startup without WEB_PROXY_SECRET', () => {
+    expect(() => readEnv({ ...production, WEB_PROXY_SECRET: '' })).toThrow(
+      'Invalid environment variables: WEB_PROXY_SECRET',
+    );
+  });
+
+  it('requires signed proxy traffic in production but leaves local direct calls enabled', () => {
+    expect(readEnv(production).REQUIRE_PROXY_SIGNATURE).toBe(true);
+    expect(readEnv({ NODE_ENV: 'test' }).REQUIRE_PROXY_SIGNATURE).toBe(false);
+    expect(() =>
+      readEnv({ ...production, REQUIRE_PROXY_SIGNATURE: 'false' }),
+    ).toThrow('REQUIRE_PROXY_SIGNATURE');
+  });
+
   it('permits local development without external services', () => {
     expect(readEnv({ NODE_ENV: 'development' }).MONGODB_URI).toBeUndefined();
     expect(readEnv({ NODE_ENV: 'test' }).KV_REST_API_TOKEN).toBeUndefined();

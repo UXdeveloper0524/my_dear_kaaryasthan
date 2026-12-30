@@ -15,6 +15,14 @@ export class ApiError extends Error {
   }
 }
 
+const sessionChangingPaths = new Set([
+  '/auth/login',
+  '/auth/logout',
+  '/auth/refresh',
+  '/auth/reset-password',
+  '/auth/2fa/challenge',
+]);
+
 let csrfToken: string | undefined;
 let csrfPending: Promise<string> | undefined;
 let refreshPending: Promise<boolean> | undefined;
@@ -110,6 +118,15 @@ async function renew(): Promise<boolean> {
   return refreshPending;
 }
 
+async function sessionEnded(response: Response): Promise<boolean> {
+  if (response.status !== 401) return false;
+  const json: unknown = await response
+    .clone()
+    .json()
+    .catch(() => null);
+  return errorEnvelope.safeParse(json).data?.error?.code === 'UNAUTHORIZED';
+}
+
 async function recover(
   path: string,
   init: RequestInit,
@@ -117,7 +134,7 @@ async function recover(
 ): Promise<Response> {
   const underLock = async () => {
     const retry = await send(path, init, mutation);
-    if (retry.status !== 401) return retry;
+    if (!(await sessionEnded(retry))) return retry;
     if (!(await renew())) return retry;
     return send(path, init, mutation);
   };
@@ -130,6 +147,7 @@ export async function apiRequest<T>(
   path: string,
   schema: z.ZodType<T>,
   init: RequestInit = {},
+  { announceLogout = true }: { announceLogout?: boolean } = {},
 ): Promise<T> {
   const mutation = !!init.method && init.method !== 'GET';
   let response = await send(path, init, mutation);
@@ -141,13 +159,12 @@ export async function apiRequest<T>(
       response = await send(path, init, mutation);
     }
   }
-  if (
-    response.status === 401 &&
-    !['/auth/login', '/auth/register'].includes(path)
-  ) {
+  // Wrong passwords and security codes are also 401. Retrying those would spend
+  // limited attempts, so only an ended session is renewed.
+  if (await sessionEnded(response)) {
     response = await recover(path, init, mutation);
-    if (response.status === 401) {
-      channel?.postMessage('logout');
+    if (await sessionEnded(response)) {
+      if (announceLogout) channel?.postMessage('logout');
       throw new ApiError(
         'UNAUTHORIZED',
         401,
@@ -156,8 +173,7 @@ export async function apiRequest<T>(
     }
   }
   const value = await decoded(response, schema);
-  if (['/auth/login', '/auth/logout', '/auth/refresh'].includes(path))
-    clearCsrf();
+  if (sessionChangingPaths.has(path)) clearCsrf();
   if (path === '/auth/logout') channel?.postMessage('logout');
   return value;
 }

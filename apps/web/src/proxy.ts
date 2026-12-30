@@ -3,7 +3,22 @@ import { isIP } from 'node:net';
 import { NextResponse, type NextRequest } from 'next/server';
 
 const accessCookie = '__Secure-kaaryasthan-access';
-const authPages = new Set(['/login', '/register', '/verify-email']);
+const protectedPages = new Set([
+  '/',
+  '/settings/security',
+  '/organizations/new',
+]);
+const tokenPages = new Set([
+  '/verify-email',
+  '/reset-password',
+  '/invitations/accept',
+]);
+const authPages = new Set([
+  '/login',
+  '/register',
+  '/forgot-password',
+  ...tokenPages,
+]);
 
 export function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
@@ -52,7 +67,8 @@ export function proxy(request: NextRequest) {
   ].join('; ');
   requestHeaders.set('Content-Security-Policy', policy);
   requestHeaders.set('x-nonce', nonce);
-  if (path === '/' && !request.cookies.has(accessCookie)) {
+  requestHeaders.set('x-kaaryasthan-path', path);
+  if (protectedPages.has(path) && !request.cookies.has(accessCookie)) {
     const url = new URL('/api/v1/auth/renew', request.url);
     url.searchParams.set('returnTo', path);
     return NextResponse.redirect(url);
@@ -61,9 +77,7 @@ export function proxy(request: NextRequest) {
   response.headers.set('Content-Security-Policy', policy);
   response.headers.set(
     'Referrer-Policy',
-    path === '/verify-email'
-      ? 'no-referrer'
-      : 'strict-origin-when-cross-origin',
+    tokenPages.has(path) ? 'no-referrer' : 'strict-origin-when-cross-origin',
   );
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('Cache-Control', 'private, no-store');
@@ -72,5 +86,16 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/', '/login', '/register', '/verify-email', '/api/v1/:path*'],
+  matcher: [
+    '/',
+    '/login',
+    '/register',
+    '/verify-email',
+    '/forgot-password',
+    '/reset-password',
+    '/invitations/accept',
+    '/settings/security',
+    '/organizations/new',
+    '/api/v1/:path*',
+  ],
 };

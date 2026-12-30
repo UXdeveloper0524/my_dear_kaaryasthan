@@ -1,6 +1,6 @@
 'use client';
 import { useTranslations } from 'next-intl';
-import { Button } from '@/components/ui/button';
+// Loaded with every page, so it avoids the shared Button and its dependencies.
 export default function ErrorBoundary({
   reset,
 }: {
@@ -12,7 +12,9 @@ export default function ErrorBoundary({
   return (
     <main className="boundary">
       <h1>{t('error')}</h1>
-      <Button onClick={reset}>{common('retry')}</Button>
+      <button type="button" onClick={reset}>
+        {common('retry')}
+      </button>
     </main>
   );
 }

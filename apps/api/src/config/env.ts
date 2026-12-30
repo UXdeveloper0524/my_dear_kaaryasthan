@@ -87,6 +87,7 @@ export const envSchema = z
       optionalNonEmpty,
       z.string().min(32).optional(),
     ),
+    REQUIRE_PROXY_SIGNATURE: z.enum(['true', 'false']).optional(),
     AUTH_E2E_MEMORY_RATE_STORE: z
       .enum(['true', 'false'])
       .default('false')
@@ -106,6 +107,12 @@ export const envSchema = z
       }
     }
     if (env.NODE_ENV === 'production') {
+      if (env.REQUIRE_PROXY_SIGNATURE === 'false')
+        context.addIssue({
+          code: 'custom',
+          path: ['REQUIRE_PROXY_SIGNATURE'],
+          message: 'Required in production',
+        });
       if (
         env.WEB_PUBLIC_URL &&
         new URL(env.WEB_PUBLIC_URL).protocol !== 'https:'
@@ -198,6 +205,10 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env) {
   }
   return {
     ...result.data,
+    REQUIRE_PROXY_SIGNATURE:
+      result.data.REQUIRE_PROXY_SIGNATURE === 'true' ||
+      (result.data.NODE_ENV === 'production' &&
+        result.data.REQUIRE_PROXY_SIGNATURE !== 'false'),
     WEB_ORIGIN: result.data.WEB_ORIGIN ?? 'http://localhost:3000',
     MONGODB_DB_NAME: result.data.MONGODB_DB_NAME ?? 'kaaryasthan',
   };

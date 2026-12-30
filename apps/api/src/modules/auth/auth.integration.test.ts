@@ -587,6 +587,9 @@ describe('Phase 3b auth', () => {
       .send({ code });
     expect(confirm.status).toBe(200);
     expect(confirm.body.data.recoveryCodes).toHaveLength(10);
+    expect(
+      (await client.agent.get('/api/v1/auth/me')).body.data.user.mfaEnabled,
+    ).toBe(true);
     expect(confirm.body.data.recoveryCodes[0]).toMatch(
       /^[A-Z2-7]{4}(?:-[A-Z2-7]{4}){3}$/,
     );
@@ -662,14 +665,13 @@ describe('Phase 3b auth', () => {
       .set('X-CSRF-Token', second.csrf)
       .send({ email, password });
     expect(login.status).toBe(200);
-    expect(
-      (
-        await first.agent
-          .post('/api/v1/auth/2fa/setup')
-          .set('X-CSRF-Token', first.csrf)
-          .send({ password: 'bad password' })
-      ).status,
-    ).toBe(401);
+    expect(login.body.data.user.mfaEnabled).toBe(false);
+    const denied = await first.agent
+      .post('/api/v1/auth/2fa/setup')
+      .set('X-CSRF-Token', first.csrf)
+      .send({ password: 'bad password' });
+    expect(denied.status).toBe(401);
+    expect(denied.body.error.code).toBe('INVALID_PASSWORD');
     expect(
       (
         await first.agent

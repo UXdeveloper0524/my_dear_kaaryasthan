@@ -27,7 +27,8 @@ function getLimiter(): Limit | undefined {
           ? { ...old, count: old.count + 1 }
           : { count: 1, reset: Date.now() + 60_000 };
       localCounts.set(key, row);
-      return { success: row.count <= 60, reset: row.reset };
+      // The explicit local E2E store spans both browser projects in one run.
+      return { success: row.count <= 1000, reset: row.reset };
     };
   if (!KV_REST_API_URL || !KV_REST_API_TOKEN) {
     return undefined;
